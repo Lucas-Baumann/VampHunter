@@ -82,6 +82,7 @@ def coletar():
 
 def rodar(models, url):
     from ats_optimizer import evaluate_match_score, load_base_curriculum
+    import modelrank
     if not Config.CUSTOM_LLM_KEY:
         sys.exit(f"CUSTOM_LLM_KEY vazio no .env de {DATA} — cole a chave lá (arquivo local, nunca no chat).")
     cv = load_base_curriculum()
@@ -96,24 +97,28 @@ def rodar(models, url):
     results = []
     for m in models:
         Config.CUSTOM_LLM_MODEL = m
-        errs, lat, fmt_ok, rows = [], [], 0, []
+        errs, lat, fmt_ok, rows, fails = [], [], 0, [], 0
         for jid, ref in labels.items():
             j = jobs[jid]
             t0 = time.time()
-            score, reason, src = evaluate_match_score(j["title"], j["company"], j["description"], cv)
+            done, res = modelrank._guarded(lambda: evaluate_match_score(j["title"], j["company"], j["description"], cv), 60)
+            score, reason, src = res if done and res else (None, "timeout/sem resposta", "heuristic")
             dt = time.time() - t0
             lat.append(dt)
             if src == "llm":
-                fmt_ok += 1; errs.append(abs(score - ref))
+                fmt_ok += 1; errs.append(abs(score - ref)); fails = 0
+            else:
+                fails += 1
             rows.append({"id": jid, "ref": ref, "score": score if src == "llm" else None, "origem": src, "seg": round(dt, 1)})
             time.sleep(1.6)  # ~35 req/min: abaixo do limite de 40 RPM do plano gratuito
+            if fails >= 4:   # disjuntor: 4 falhas seguidas, desiste desse modelo
+                print(f"    ! {m}: 4 falhas seguidas, pulando o resto")
+                break
         n = len(labels)
         formato = 100 * fmt_ok / n
         mae = statistics.mean(errs) if errs else 100
-        acur = max(0.0, 100 - mae)
         med = statistics.median(lat)
-        vel = 100 if med <= 5 else max(0.0, 100 * (30 - med) / 25)
-        nota = 0.3 * formato + 0.5 * acur + 0.2 * vel
+        nota = modelrank.compute_nota(formato, mae, med)
         results.append({"modelo": m, "nota": round(nota, 1), "formato": round(formato), "erro_medio": round(mae, 1), "mediana_s": round(med, 1), "linhas": rows})
         print(f"  {nota:5.1f}  {m}   formato {formato:.0f}% | erro médio {mae:.1f} pts | mediana {med:.1f}s")
     results.sort(key=lambda r: -r["nota"])

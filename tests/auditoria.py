@@ -10,13 +10,33 @@ Uso:  python tests/auditoria.py [--keywords "Dev Python" "Backend"] [--location 
                                  [--limit 6] [--max-score 12]
 Gasta chamadas de IA (1 por vaga pontuada, até --max-score) — nada de candidatura.
 """
-import sys, json, csv, argparse, pathlib
+import sys, os, json, csv, argparse, pathlib
 from datetime import datetime
 
 BASE = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(BASE / "src"))
 
+def _data_dir(argv):
+    d = None
+    for i, a in enumerate(argv):
+        if a == "--data-dir" and i + 1 < len(argv):
+            d = argv[i + 1]
+    if d is None:
+        la = os.environ.get("LOCALAPPDATA")
+        cand = pathlib.Path(la) / "VampHunter" if la else None
+        d = str(cand) if cand and cand.exists() else str(BASE)
+    return pathlib.Path(d)
+
+
+# Pasta de dados do .exe (currículo, .env, search_config). A da pasta do projeto costuma ser um
+# esqueleto vazio — auditar com ela pontua com currículo vazio (foi o que aconteceu na 1ª auditoria).
+DATA = _data_dir(sys.argv)
+from dotenv import load_dotenv
+load_dotenv(DATA / ".env", override=True)   # ANTES de importar config
+
 from config import Config
+Config.CURRICULUM_PATH = DATA / "curriculum_base.json"
+Config.SEARCH_CONFIG_PATH = DATA / "search_config.json"
 from collector import collect_all_jobs, enrich_job_descriptions
 from filters import filter_jobs
 from ats_optimizer import evaluate_match_score, load_base_curriculum
@@ -29,7 +49,12 @@ def main():
     ap.add_argument("--location", default="Brasil")
     ap.add_argument("--limit", type=int, default=6, help="vagas por fonte")
     ap.add_argument("--max-score", type=int, default=12, help="máx. de vagas enviadas à IA")
+    ap.add_argument("--data-dir", help="pasta de dados (padrão: %%LOCALAPPDATA%%\\VampHunter)")
     a = ap.parse_args()
+    cv_check = load_base_curriculum()
+    if not cv_check.get("skills"):
+        sys.exit(f"Currículo vazio em {Config.CURRICULUM_PATH} — use --data-dir com a pasta que tem o seu curriculum_base.json.")
+    print(f"[auditoria] dados de: {DATA} | currículo: {len(cv_check['skills'])} skills")
 
     cfg = {}
     try:
