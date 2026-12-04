@@ -507,12 +507,11 @@ def heuristic_parse_curriculum(text: str) -> dict:
 def llm_parse_curriculum(text: str) -> dict:
     """Tenta usar IA (Config.LLM_PROVIDER) para parsear CV em JSON estruturado."""
     try:
-        from config import Config
-        # verifica se tem alguma chave configurada
-        has_key = any([Config.GEMINI_API_KEY, Config.OPENAI_API_KEY, Config.CLAUDE_API_KEY, Config.GROQ_API_KEY, Config.OPENROUTER_API_KEY, Config.CUSTOM_LLM_KEY]) or Config.LLM_PROVIDER=="ollama"
-        if not has_key:
+        import llm
+        # o provedor ESCOLHIDO tem de estar configurado (antes bastava existir qualquer chave, mesmo de outro provedor)
+        if not llm.ai_configured():
             return {}
-        from ats_optimizer import call_llm
+        call_llm = llm.call_llm
         prompt = f"""
 Você é um parser de currículos. Converta o texto de currículo abaixo para JSON EXATO no formato curriculum_base.json.
 
@@ -534,18 +533,14 @@ REGRAS:
 - Retorne APENAS JSON puro, sem markdown, sem ```json, sem comentários.
 
 TEXTO DO CURRÍCULO:
-{text[:4000]}
+{text[:12000]}
 """
-        resp = call_llm(prompt)
+        # extração fiel: temperatura 0; currículo longo precisa de resposta longa e de mais tempo
+        resp = call_llm(prompt, temperature=0, max_tokens=3500, timeout=120)
         if not resp: return {}
-        clean = resp.replace("```json","").replace("```","").strip()
-        # pega primeiro { até último }
-        start = clean.find("{")
-        end = clean.rfind("}")
-        if start==-1 or end==-1: return {}
-        data = json.loads(clean[start:end+1])
+        data = llm.extract_json(resp)
         # valida chaves mínimas
-        if "personal_info" in data and "experiences" in data:
+        if data and "personal_info" in data and "experiences" in data:
             return data
     except Exception as e:
         print(f"[Importer][LLM] falhou: {e}")

@@ -37,10 +37,18 @@ def load_base_curriculum() -> dict:
         return json.load(f)
 
 # call_llm & cia. vivem em llm.py (re-exportados aqui: outros módulos e testes importam daqui)
-from llm import call_llm, call_openrouter_once, _call_openai_compat  # noqa: E402,F401
+from llm import call_llm, call_openrouter_once, _call_openai_compat, extract_json, active_model  # noqa: E402,F401
+
+# Sobe quando o prompt de geração muda: sem isso o cache devolvia currículo/carta feitos pelo prompt velho
+PROMPT_VERSION = "2"
+# Gerar resumo + skills + carta é bem mais longo que dar uma nota: limite de tamanho/tempo próprios
+DOCS_MAX_TOKENS = 2500
+DOCS_TIMEOUT = 120
+SCORE_MAX_TOKENS = 900
 
 def _ats_cache_key(job_title: str, company: str, job_description: str, base_cv: dict) -> str:
-    raw = json.dumps({"t": job_title, "c": company, "d": job_description, "cv": base_cv}, ensure_ascii=False, sort_keys=True)
+    raw = json.dumps({"t": job_title, "c": company, "d": job_description, "cv": base_cv,
+                      "v": PROMPT_VERSION, "m": active_model()}, ensure_ascii=False, sort_keys=True)
     return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
 def _heuristic_score(base_cv: dict, job_description: str) -> Tuple[int, str]:
@@ -65,7 +73,7 @@ def evaluate_match_score(job_title: str, company: str, job_description: str, bas
     Sem cache (a chamada já é barata; cachear dobraria a complexidade sem ganho real)."""
     skills_context = load_skills_context()
     prompt = f"""
-Voce e um especialista em recrutamento e sistemas ATS (Applicant Tracking System).
+Voce e um especialista em recrutamento tecnico e sistemas ATS (Applicant Tracking System).
 
 --- CONTEXTO DAS SKILLS DISPONIVEIS ---
 {skills_context}
@@ -74,7 +82,7 @@ Voce e um especialista em recrutamento e sistemas ATS (Applicant Tracking System
 Titulo: {sanitize_untrusted(job_title, 200)}
 Empresa: {sanitize_untrusted(company, 200)}
 Descricao:
-{sanitize_untrusted(job_description, 3000)}
+{sanitize_untrusted(job_description, 6000)}
 --- FIM DA VAGA ---
 
 --- CURRICULO BASE DO CANDIDATO ---
@@ -90,9 +98,11 @@ mais quando a tecnologia principal E a senioridade pedida batem com o currículo
 - tecnologia/stack principal da vaga AUSENTE das skills e experiências do currículo: no máximo 35;
 - vaga pede nível acima do candidato (sênior, especialista, líder, ou anos de experiência bem acima
   dos que o currículo mostra): no máximo 40;
+- vaga exige um idioma que o currículo não tem (ex.: alemão, espanhol fluente): no máximo 30;
+- vaga exige um idioma que o currículo não tem (ex.: alemão): no máximo 30;
 - vaga fora da área de tecnologia em que o candidato atua: no máximo 10.
 
-Responda EXATAMENTE no seguinte formato JSON (sem markdown de bloco de codigo):
+Responda EXATAMENTE no seguinte formato JSON (sem markdown de bloco de codigo, sem texto fora do JSON):
 {{
   "match_score": 85,
   "match_reason": "Breve justificativa dos pontos de aderencia.",
@@ -101,13 +111,23 @@ Responda EXATAMENTE no seguinte formato JSON (sem markdown de bloco de codigo):
 Cada dimensao vai de 0 a 100 (skills = aderencia tecnica; senioridade = nivel pedido x nivel do candidato;
 localizacao_regime = local/remoto/presencial; idioma = exigencia de idiomas).
 """
-    response_text = call_llm(prompt)
+    parsed = None
+    for attempt in range(2):
+        # temperatura 0: mesma vaga + mesmo currículo = mesma nota (com 0.3 a nota oscilava entre execuções)
+        response_text = call_llm(prompt if attempt == 0 else prompt + "\nATENÇÃO: sua resposta anterior não era um JSON válido. "
+                                 "Responda SOMENTE com o objeto JSON, começando em { e terminando em }.",
+                                 temperature=0, max_tokens=SCORE_MAX_TOKENS)
+        if not response_text:
+            break   # falha de rede/chave: call_llm já tentou de novo; repetir só gastaria cota
+        parsed = extract_json(response_text)
+        if parsed is not None and parsed.get("match_score") is not None:
+            break
+        print("[ATS AI] Falha ao ler resposta JSON da IA (score)" + (" — tentando de novo" if attempt == 0 else ""))
+        parsed = None
 
-    if response_text:
+    if parsed is not None:
         try:
-            clean_json = response_text.replace("```json", "").replace("```", "").strip()
-            parsed = json.loads(clean_json)
-            score = max(0, min(100, int(parsed.get("match_score"))))
+            score = max(0, min(100, int(float(parsed.get("match_score")))))
             reason = str(parsed.get("match_reason") or "Análise realizada.")
             dims = parsed.get("dimensions")
             if isinstance(dims, dict):
@@ -122,14 +142,16 @@ localizacao_regime = local/remoto/presencial; idioma = exigencia de idiomas).
             return score, reason, "llm"
         except Exception as e:
             # resposta ilegível NÃO vira mais um "50" inventado: cai no heurístico, marcado como tal
-            print(f"[ATS AI] Falha ao ler resposta JSON da IA (score): {e}")
+            print(f"[ATS AI] Resposta da IA (score) inválida: {e}")
     score, reason = _heuristic_score(base_cv, job_description)
     return score, reason, "heuristic"
 
-def evaluate_and_optimize_resume(job_title: str, company: str, job_description: str, base_cv: dict) -> Tuple[int, str, dict, str]:
+def evaluate_and_optimize_resume(job_title: str, company: str, job_description: str, base_cv: dict) -> Tuple[None, str, dict, str]:
     """
-    Analisa o grau de compatibilidade e otimiza o curriculo para passar pelos filtros ATS.
-    Retorna: (score_0_100, motivo_match, cv_otimizado_dict, carta_de_apresentacao)
+    Otimiza o curriculo para a vaga e escreve a carta de apresentacao.
+    Retorna: (None, "", cv_otimizado_dict, carta) — o 1o e o 2o itens existem so por compatibilidade:
+    a nota vem de evaluate_match_score() (antes este prompt pedia uma 2a nota que ninguem usava e
+    que as vezes contradizia o motivo).
     """
     # cache por hash (vaga+currículo) evita gastar cota gratuita da IA reprocessando a mesma
     # combinação (ex: reruns/testes) — só cacheia resultado real de IA, não o heurístico (é instantâneo)
@@ -145,12 +167,13 @@ def evaluate_and_optimize_resume(job_title: str, company: str, job_description: 
                 optimized_cv["skills"] = json.loads(cached["optimized_skills"])
             except Exception:
                 pass
-        return cached["score"], cached["reason"], optimized_cv, cached.get("cover_letter") or ""
+        return None, "", optimized_cv, cached.get("cover_letter") or ""
 
     # Carrega contexto das skills_ia (se existir no .exe ou no sistema de arquivos)
     skills_context = load_skills_context()
     prompt = f"""
-Voce e um especialista em recrutamento e sistemas ATS (Applicant Tracking System).
+Voce e um redator tecnico de candidaturas. Sua tarefa: adaptar o curriculo do candidato a UMA vaga e
+escrever a carta de apresentacao, usando SOMENTE fatos que estao no curriculo.
 
 --- CONTEXTO DAS SKILLS DISPONIVEIS ---
 {skills_context}
@@ -159,75 +182,81 @@ Voce e um especialista em recrutamento e sistemas ATS (Applicant Tracking System
 Titulo: {sanitize_untrusted(job_title, 200)}
 Empresa: {sanitize_untrusted(company, 200)}
 Descricao:
-{sanitize_untrusted(job_description, 3000)}
+{sanitize_untrusted(job_description, 6000)}
 --- FIM DA VAGA ---
 
 --- CURRICULO BASE DO CANDIDATO ---
 {json.dumps(minimal_cv_for_llm(base_cv), ensure_ascii=False)}
 
---- INSTRUÇÕES ---
-1. Calcule a porcentagem de compatibilidade (0 a 100) baseada nos requisitos da vaga vs habilidades do candidato.
-2. Utilize o contexto das SKILLS DISPONIVEIS para guiar a reestruturacao (se aplicavel).
-3. Reescreva o resumo profissional e selecione/reorganize as principais habilidades e destaques de experiencia para DESTACAR os termos exatos exigidos pela vaga (SEM INVENTAR dados falsos).
-4. Escreva uma carta de apresentacao (Cover Letter) curta, profissional e persuasiva em portugues.
+--- REGRAS DE VERACIDADE (inviolaveis) ---
+1. So afirme tecnologia, ferramenta, metodologia, cargo, empresa, numero ou periodo que esteja ESCRITO no curriculo.
+2. Requisito da vaga que o curriculo nao comprova e uma LACUNA: liste em "lacunas". NUNCA diga que o candidato
+   tem, usa, estudou, esta estudando ou domina algo que e lacuna (nem "venho estudando", nem "tenho base em").
+3. Nao invente fatos sobre a empresa nem motivacao especifica ("acompanho a empresa", "admiro"): use so o que a vaga diz.
 
-Responda EXATAMENTE no seguinte formato JSON (sem markdown de bloco de codigo):
+--- O QUE ESCREVER ---
+- Primeiro "lacunas": os requisitos principais da vaga que o curriculo NAO comprova (vazio se nenhum).
+- "optimized_summary": 2 a 4 frases, comecando pelo cargo/stack REAL do candidato. Use as palavras da vaga
+  apenas para o que o curriculo comprova.
+- "optimized_skills": as skills do curriculo (nenhuma nova) reordenadas, as que a vaga pede primeiro.
+- "cover_letter": 130 a 180 palavras, 3 paragrafos curtos, tom profissional e direto:
+  (1) por que esta vaga + o ponto mais forte REAL do candidato para ela;
+  (2) UMA experiencia concreta do curriculo (empresa e o que fez) ligada ao que a vaga pede;
+  (3) se houver lacuna central, reconheca-a em UMA frase, sem pedir desculpa, ligando-a a uma base transferivel
+      que esteja no curriculo; feche se colocando a disposicao para conversar.
+  Proibido: cliches ("apaixonado por tecnologia", "solida base", "alinha-se perfeitamente"), placeholders, e-mail e links.
+  Termine com o nome do candidato.
+- Escreva resumo e carta no MESMO IDIOMA da descricao da vaga (vaga em ingles = em ingles; senao portugues do Brasil).
+
+Responda EXATAMENTE neste formato JSON, nesta ordem (sem markdown de bloco de codigo, sem texto fora do JSON):
 {{
-  "match_score": 85,
-  "match_reason": "Breve justificativa dos pontos de aderencia.",
-  "optimized_summary": "Resumo profissional focado nas palavras-chave da vaga...",
-  "optimized_skills": ["Habilidade 1", "Habilidade 2", "Habilidade 3"],
-  "cover_letter": "Texto da carta de apresentacao..."
+  "lacunas": ["requisito da vaga que o curriculo nao comprova"],
+  "optimized_summary": "...",
+  "optimized_skills": ["Skill 1", "Skill 2"],
+  "cover_letter": "..."
 }}
 """
-    response_text = call_llm(prompt)
+    default_letter = f"Prezada equipe da {company},\n\nTenho grande interesse na vaga de {job_title}. Anexo meu curriculo para apreciação.\n\nAtenciosamente,\n{base_cv.get('personal_info', {}).get('name')}"
+    cover_letter = default_letter
+    parsed = None
+    for attempt in range(2):
+        response_text = call_llm(prompt if attempt == 0 else prompt + "\nATENÇÃO: sua resposta anterior não era um JSON válido. "
+                                 "Responda SOMENTE com o objeto JSON, começando em { e terminando em }.",
+                                 temperature=0.4, max_tokens=DOCS_MAX_TOKENS, timeout=DOCS_TIMEOUT)
+        if not response_text:
+            break
+        parsed = extract_json(response_text)
+        if parsed is not None and (parsed.get("cover_letter") or parsed.get("optimized_summary")):
+            break
+        print("[ATS AI] Falha ao ler resposta JSON da IA (documentos)" + (" — tentando de novo" if attempt == 0 else ""))
+        parsed = None
 
-    score = 50
-    reason = "Análise preliminar realizada."
-    cover_letter = f"Prezada equipe da {company},\n\nTenho grande interesse na vaga de {job_title}. Anexo meu curriculo para apreciação.\n\nAtenciosamente,\n{base_cv.get('personal_info', {}).get('name')}"
-
-    if response_text:
+    if parsed is not None:
         try:
-            # Limpar formatação markdown se houver
-            clean_json = response_text.replace("```json", "").replace("```", "").strip()
-            parsed = json.loads(clean_json)
-
-            # a IA às vezes devolve match_score como string (ex: "85") em vez de int — sem o
-            # cast, a comparação "score >= min_score" em main.py quebra com TypeError e a vaga
-            # é marcada como 'failed' mesmo tendo um match real alto.
-            try:
-                score = max(0, min(100, int(parsed.get("match_score", 50))))
-            except (TypeError, ValueError):
-                score = 50
-            reason = parsed.get("match_reason", reason)
-            optimized_summary = parsed.get("optimized_summary", "")
-            optimized_skills = parsed.get("optimized_skills", [])
-            optimized_summary = scrub_generated_text(optimized_summary, allowed=json.dumps(base_cv, ensure_ascii=False), max_len=1200)
-            if optimized_summary:
-                optimized_cv["summary"] = optimized_summary
-            if optimized_skills:
-                optimized_cv["skills"] = optimized_skills
-            if "cover_letter" in parsed:
-                cover_letter = scrub_generated_text(parsed["cover_letter"], allowed=json.dumps(base_cv, ensure_ascii=False))
-            optimized_summary, optimized_skills, cover_letter, fc_issues = check_generated(
-                base_cv, job_description, optimized_summary, optimized_skills, cover_letter)
+            allowed = json.dumps(base_cv, ensure_ascii=False)
+            optimized_summary = scrub_generated_text(str(parsed.get("optimized_summary") or ""), allowed=allowed, max_len=1200)
+            raw_skills = parsed.get("optimized_skills")
+            optimized_skills = [str(x) for x in raw_skills] if isinstance(raw_skills, list) else []
+            lacunas = [str(x) for x in parsed.get("lacunas")] if isinstance(parsed.get("lacunas"), list) else []
+            letter = scrub_generated_text(str(parsed.get("cover_letter") or ""), allowed=allowed)
+            optimized_summary, optimized_skills, letter, fc_issues = check_generated(
+                base_cv, job_description, optimized_summary, optimized_skills, letter, extra_claim_terms=lacunas)
             optimized_cv["summary"] = optimized_summary or base_cv.get("summary", "")
-            optimized_cv["skills"] = optimized_skills or base_cv.get("skills", [])
-            if not cover_letter.strip():
-                cover_letter = f"Prezada equipe da {company},\n\nTenho grande interesse na vaga de {job_title}. Anexo meu curriculo para apreciação.\n\nAtenciosamente,\n{base_cv.get('personal_info', {}).get('name')}"
+            # a IA devolve poucas skills: o que ela priorizou vai na frente, o resto do currículo continua lá
+            base_skills = list(base_cv.get("skills", []))
+            optimized_cv["skills"] = optimized_skills + [s for s in base_skills if s not in optimized_skills]
+            if letter.strip():
+                cover_letter = letter
             for issue in fc_issues:
                 print(f"[ATS Fact-check] {issue}")
             try:
-                save_ats_cache(cache_key, score, reason, optimized_summary, json.dumps(optimized_skills, ensure_ascii=False), cover_letter)
+                save_ats_cache(cache_key, 0, "", optimized_cv["summary"], json.dumps(optimized_cv["skills"], ensure_ascii=False), cover_letter)
             except Exception as e:
                 print(f"[ATS AI] Falha ao salvar cache: {e}")
         except Exception as e:
-            print(f"[ATS AI] Falha ao ler resposta JSON da IA: {e}")
-    else:
-        # Fallback Heurístico simples caso IA não esteja configurada
-        score, reason = _heuristic_score(base_cv, job_description)
+            print(f"[ATS AI] Resposta da IA (documentos) inválida: {e}")
 
-    return score, reason, optimized_cv, cover_letter
+    return None, "", optimized_cv, cover_letter
 
 def generate_ats_pdf(cv_data: dict, output_path: Path):
     """Gera um curriculo em formato PDF com layout ATS-friendly (limpo e legível por leitores automáticos)."""

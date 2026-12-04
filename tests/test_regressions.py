@@ -113,7 +113,7 @@ def test_risco_injecao_golpe_e_email():
 
 def test_prompt_isola_vaga_e_nao_vaza_contato():
     captured = {}
-    def fake(prompt):
+    def fake(prompt, **kw):
         captured["p"] = prompt; return ""
     cv = {"skills": ["Python"], "personal_info": {"name": "Fulano", "email": "f@x.com", "phone": "11 99999-0000"}}
     with mock.patch.object(ats_optimizer, "call_llm", side_effect=fake), mock.patch.object(ats_optimizer, "load_skills_context", return_value=""):
@@ -483,7 +483,7 @@ def test_nota_do_modelo_pesa_separacao_e_prompt_calibrado():
     # o prompt de score leva o rigor e os tetos que derrubaram o viés de +40 pra +14 no benchmark real
     captured = {}
     cv = {"skills": ["React Native"], "personal_info": {"name": "X"}}
-    with mock.patch.object(ats_optimizer, "call_llm", side_effect=lambda pr: captured.setdefault("p", pr) and ""), \
+    with mock.patch.object(ats_optimizer, "call_llm", side_effect=lambda pr, **kw: captured.setdefault("p", pr) and ""), \
          mock.patch.object(ats_optimizer, "load_skills_context", return_value=""):
         ats_optimizer.evaluate_match_score("Dev", "Acme", "descricao", cv)
     pr = captured["p"]
@@ -505,6 +505,58 @@ def test_factcheck_barra_afirmacao_inventada_no_texto():
     assert "candidatar à vaga de Mobile KMP" in c       # citar a vaga não é invenção
     assert "Embora ainda sem Kotlin" in c               # admitir a lacuna é honesto
     assert "TypeScript todos os dias" in c
+
+def test_extract_json_aguenta_lixo_ao_redor():
+    ej = llm.extract_json
+    assert ej('<think>{x}</think>Claro!\n```json\n{"a": "x}y", "b": [1, 2,],}\n``` fim') == {"a": "x}y", "b": [1, 2]}
+    assert ej('texto {ruim} depois {"ok": 1}') == {"ok": 1}
+    assert ej('{"a": "aspas \\" dentro"}') == {"a": 'aspas " dentro'}
+    assert ej("sem json") is None and ej("") is None
+    assert llm.clean_response("<think>raciocinio</think>resposta") == "resposta"
+
+
+def test_score_retry_de_json_e_temperatura_zero():
+    cv = {"skills": ["React"], "personal_info": {"name": "X"}}
+    seen = []
+    # 1ª resposta sem JSON, 2ª boa: tenta de novo em vez de cair no heurístico
+    seq = ["não sei", 'Aqui vai: {"match_score": 70, "match_reason": "r"}']
+    def fake(pr, **kw):
+        seen.append(kw)
+        return seq.pop(0)
+    with mock.patch.object(ats_optimizer, "call_llm", side_effect=fake), mock.patch.object(ats_optimizer, "load_skills_context", return_value=""):
+        assert ats_optimizer.evaluate_match_score("t", "c", "d", cv) == (70, "r", "llm")
+    assert len(seen) == 2 and all(k["temperature"] == 0 and k["max_tokens"] == ats_optimizer.SCORE_MAX_TOKENS for k in seen)
+
+
+def test_docs_prompt_sem_nota_cache_por_modelo_e_skills_completas():
+    cv = {"summary": "Dev.", "skills": ["React", "Node", "Git"], "experiences": [], "education": [],
+          "personal_info": {"name": "Ana"}}
+    resp = ('{"lacunas": ["Kotlin"], "optimized_summary": "Dev React.", "optimized_skills": ["Node", "Kotlin"], '
+            '"cover_letter": "Sou Ana. Tenho experiência com Kotlin. Trabalho com Node."}')
+    captured = {}
+    def fake(pr, **kw):
+        captured["p"], captured["kw"] = pr, kw
+        return resp
+    with mock.patch.object(ats_optimizer, "call_llm", side_effect=fake), mock.patch.object(ats_optimizer, "load_skills_context", return_value=""), \
+         mock.patch("db.get_ats_cache", return_value=None), mock.patch("db.save_ats_cache"):
+        score, reason, ocv, letter = ats_optimizer.evaluate_and_optimize_resume("Dev", "Acme", "vaga Kotlin", cv)
+    assert score is None                                              # a nota vem do evaluate_match_score
+    assert "match_score" not in captured["p"] and "LACUNA" in captured["p"]
+    assert captured["kw"]["max_tokens"] == ats_optimizer.DOCS_MAX_TOKENS and captured["kw"]["timeout"] == ats_optimizer.DOCS_TIMEOUT
+    assert ocv["skills"] == ["Node", "React", "Git"]                  # priorizadas na frente + resto do currículo, sem Kotlin inventada
+    assert "Kotlin" not in letter and "Trabalho com Node" in letter   # a lacuna declarada pelo próprio modelo não vira afirmação
+    k1 = ats_optimizer._ats_cache_key("t", "c", "d", cv)
+    with mock.patch.object(ats_optimizer.Config, "CUSTOM_LLM_MODEL", "outro-modelo"), mock.patch.object(ats_optimizer.Config, "LLM_PROVIDER", "custom"):
+        assert ats_optimizer._ats_cache_key("t", "c", "d", cv) != k1   # trocar de modelo/prompt não devolve cache velho
+
+
+def test_ia_do_perfil_e_importador_usam_provedor_escolhido():
+    import profile_generator, importer
+    src = pathlib.Path(profile_generator.__file__).read_text(encoding="utf-8")
+    assert "OPENROUTER_API_KEY or Config.GEMINI_API_KEY" not in src   # antes NIM/custom/Claude/Groq/Ollama nunca usavam a IA aqui
+    assert src.count("llm.ai_configured()") == 2
+    with mock.patch.object(llm, "ai_configured", return_value=False):
+        assert importer.llm_parse_curriculum("texto") == {}
 
 
 if __name__ == "__main__":

@@ -11,6 +11,8 @@ Como adicionar um provedor novo:
 - API própria: um bloco em call_llm() + a chave em config.py/gui (ver gui_tabs/ia.py).
 Todas as funções devolvem "" em caso de falha — quem chama decide o fallback.
 """
+import json
+import re
 import time
 import requests
 
@@ -71,13 +73,69 @@ def _post_with_retry(url: str, timeout: int = None, **kwargs) -> requests.Respon
         time.sleep(_BACKOFF[attempt])
 
 
-def _call_openai_compat(prompt: str, api_key: str, base_url: str, model: str) -> str:
+def clean_response(text) -> str:
+    """Tira o que modelos de raciocínio costumam colocar antes da resposta (<think>...</think>)."""
+    t = str(text or "")
+    t = re.sub(r"<think>.*?</think>", "", t, flags=re.S | re.I)
+    return re.sub(r"^.*?</think>", "", t, flags=re.S | re.I).strip() if "</think>" in t.lower() else t.strip()
+
+
+def extract_json(text):
+    """Primeiro objeto JSON da resposta (ou None). Aguenta ```json, texto antes/depois, <think> e
+    vírgula sobrando — o json.loads() direto jogava a vaga inteira no score heurístico por isso."""
+    t = clean_response(text).replace("```json", "").replace("```", "")
+    start = t.find("{")
+    while start != -1:
+        depth, in_str, esc = 0, False, False
+        for i in range(start, len(t)):
+            ch = t[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+                continue
+            if ch == '"':
+                in_str = True
+            elif ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0:
+                    chunk = t[start:i + 1]
+                    for cand in (chunk, re.sub(r",\s*([}\]])", r"\1", chunk)):
+                        try:
+                            obj = json.loads(cand)
+                            if isinstance(obj, dict):
+                                return obj
+                        except Exception:
+                            pass
+                    break
+        start = t.find("{", start + 1)
+    return None
+
+
+def active_model() -> str:
+    """Nome do modelo em uso (entra na chave do cache: trocar de modelo não pode devolver resposta velha)."""
+    p = Config.LLM_PROVIDER
+    attr = {"gemini": "GEMINI_MODEL", "ollama": "OLLAMA_MODEL", "claude": "CLAUDE_MODEL", "openrouter": "OPENROUTER_MODEL",
+            "custom": "CUSTOM_LLM_MODEL"}.get(p) or (OPENAI_COMPAT.get(p) or ("", "", ""))[2]
+    return f"{p}:{getattr(Config, attr, '') if attr else ''}"
+
+
+def _call_openai_compat(prompt: str, api_key: str, base_url: str, model: str,
+                        temperature: float = 0.3, max_tokens: int = None, timeout: int = None) -> str:
     try:
         headers = {"Authorization": f"Bearer {api_key}", "Content-Type": "application/json"}
-        payload = {"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": 0.3}
-        r = _post_with_retry(base_url, headers=headers, json=payload)
+        payload = {"model": model, "messages": [{"role": "user", "content": prompt}], "temperature": temperature}
+        if max_tokens:
+            payload["max_tokens"] = max_tokens   # sem isso alguns provedores cortam a resposta em ~1k tokens e o JSON vem pela metade
+        r = _post_with_retry(base_url, timeout=timeout, headers=headers, json=payload)
         if r.status_code == 200:
-            return r.json()["choices"][0]["message"]["content"]
+            content = clean_response(r.json()["choices"][0]["message"].get("content"))
+            return content or _fail("OpenAI-compat: resposta vazia (modelo só devolveu raciocínio ou foi cortado)")
         return _fail("OpenAI-compat " + _explain_status(r.status_code, r.text))
     except Exception as e:
         return _fail(f"OpenAI-compat erro: {e}")
@@ -97,7 +155,9 @@ def call_openrouter_once(prompt: str, api_key: str, model: str, max_tokens: int 
     return _post_with_retry("https://openrouter.ai/api/v1/chat/completions", headers=headers, json=payload)
 
 
-def call_llm(prompt: str) -> str:
+def call_llm(prompt: str, temperature: float = 0.3, max_tokens: int = None, timeout: int = None) -> str:
+    """temperature baixa (0) pra tarefas de julgamento/extração (mesma entrada, mesma nota);
+    max_tokens e timeout maiores pra gerar texto longo (currículo + carta)."""
     global last_error
     last_error = ""
     provider = Config.LLM_PROVIDER
@@ -108,18 +168,21 @@ def call_llm(prompt: str) -> str:
             genai.configure(api_key=Config.GEMINI_API_KEY)
             model = genai.GenerativeModel(Config.GEMINI_MODEL)
             # sem timeout a chamada poderia travar o pipeline indefinidamente
-            response = model.generate_content(prompt, request_options={"timeout": 60})
+            cfg = {"temperature": temperature}
+            if max_tokens:
+                cfg["max_output_tokens"] = max_tokens
+            response = model.generate_content(prompt, generation_config=cfg, request_options={"timeout": timeout or 60})
             return response.text
         except Exception as e:
             return _fail(f"Erro Gemini: {e}. Usando heurístico como fallback.")
     if provider in OPENAI_COMPAT and getattr(Config, OPENAI_COMPAT[provider][1], ""):
         url, key_attr, model_attr = OPENAI_COMPAT[provider]
-        return _call_openai_compat(prompt, getattr(Config, key_attr), url, getattr(Config, model_attr))
+        return _call_openai_compat(prompt, getattr(Config, key_attr), url, getattr(Config, model_attr), temperature, max_tokens, timeout)
     if provider == "claude" and Config.CLAUDE_API_KEY:
         try:
             headers = {"x-api-key": Config.CLAUDE_API_KEY, "Content-Type": "application/json", "anthropic-version": "2023-06-01"}
-            payload = {"model": Config.CLAUDE_MODEL, "max_tokens": 2048, "messages": [{"role": "user", "content": prompt}]}
-            r = _post_with_retry("https://api.anthropic.com/v1/messages", headers=headers, json=payload)
+            payload = {"model": Config.CLAUDE_MODEL, "max_tokens": max_tokens or 2048, "temperature": temperature, "messages": [{"role": "user", "content": prompt}]}
+            r = _post_with_retry("https://api.anthropic.com/v1/messages", timeout=timeout, headers=headers, json=payload)
             if r.status_code == 200:
                 return "".join(c["text"] for c in r.json()["content"] if c["type"] == "text")
             return _fail("Claude " + _explain_status(r.status_code, r.text))
@@ -136,7 +199,7 @@ def call_llm(prompt: str) -> str:
         errors = []
         for model in models_to_try:
             try:
-                r = call_openrouter_once(prompt, Config.OPENROUTER_API_KEY, model)
+                r = call_openrouter_once(prompt, Config.OPENROUTER_API_KEY, model, **({"max_tokens": max_tokens} if max_tokens else {}))
                 if r.status_code == 200:
                     choices = r.json().get("choices")
                     if choices:
@@ -161,7 +224,7 @@ def call_llm(prompt: str) -> str:
                 seen.add(m)
                 chain.append(m)
         for m in (chain or ["default"]):
-            out = _call_openai_compat(prompt, Config.CUSTOM_LLM_KEY, Config.CUSTOM_LLM_URL, m)
+            out = _call_openai_compat(prompt, Config.CUSTOM_LLM_KEY, Config.CUSTOM_LLM_URL, m, temperature, max_tokens, timeout)
             if out:
                 return out
             if "HTTP 401" in last_error or "HTTP 403" in last_error:
@@ -171,9 +234,11 @@ def call_llm(prompt: str) -> str:
     if provider == "ollama" or not any([Config.GEMINI_API_KEY, Config.OPENAI_API_KEY, Config.CLAUDE_API_KEY, Config.GROQ_API_KEY, Config.OPENROUTER_API_KEY, Config.CUSTOM_LLM_KEY]):
         try:
             res = requests.post(f"{Config.OLLAMA_HOST}/api/generate",
-                                json={"model": Config.OLLAMA_MODEL, "prompt": prompt, "stream": False}, timeout=60)
+                                json={"model": Config.OLLAMA_MODEL, "prompt": prompt, "stream": False,
+                                      "options": {"temperature": temperature, **({"num_predict": max_tokens} if max_tokens else {})}},
+                                timeout=timeout or 60)
             if res.status_code == 200:
-                return res.json().get("response", "")
+                return clean_response(res.json().get("response", ""))
             return _fail("Ollama " + _explain_status(res.status_code, res.text))
         except Exception as e:
             return _fail(f"Ollama erro: {e}.")

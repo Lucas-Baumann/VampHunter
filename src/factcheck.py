@@ -66,8 +66,10 @@ def _claims(text: str, terms) -> list:
     return [t for t in terms if _has_term(n, t)]
 
 
-def check_generated(base_cv: dict, job_description: str, summary: str, skills, cover: str):
-    """Retorna (summary, skills, cover, issues). issues = lista de avisos legíveis."""
+def check_generated(base_cv: dict, job_description: str, summary: str, skills, cover: str, extra_claim_terms=None):
+    """Retorna (summary, skills, cover, issues). issues = lista de avisos legíveis.
+    extra_claim_terms: lacunas que o próprio modelo declarou (requisitos que o currículo não comprova)
+    — também não podem aparecer como experiência no resumo/carta."""
     issues = []
     corpus = _cv_corpus(base_cv)
     support = _numbers(corpus) | _numbers(job_description)
@@ -77,7 +79,7 @@ def check_generated(base_cv: dict, job_description: str, summary: str, skills, c
     if dropped:
         issues.append(f"skills fora do currículo removidas: {', '.join(map(str, dropped))[:120]}")
     # a IA que inventa skill na lista costuma afirmar o mesmo no resumo e na carta: barra lá também
-    terms = _claim_terms(dropped, corpus)
+    terms = _claim_terms(list(dropped) + list(extra_claim_terms or []), corpus)
 
     if summary and (_numbers(summary) - support):
         issues.append("resumo com número sem lastro — mantido o resumo original")
