@@ -101,7 +101,7 @@ def rodar(models, url):
         for jid, ref in labels.items():
             j = jobs[jid]
             t0 = time.time()
-            done, res = modelrank._guarded(lambda: evaluate_match_score(j["title"], j["company"], j["description"], cv), 60)
+            done, res = modelrank._guarded(lambda: evaluate_match_score(j["title"], j["company"], j["description"], cv), 120)
             score, reason, src = res if done and res else (None, "timeout/sem resposta", "heuristic")
             dt = time.time() - t0
             lat.append(dt)

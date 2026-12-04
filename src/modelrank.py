@@ -131,7 +131,8 @@ def compute_nota(formato: float, erro_medio: float, mediana_s: float, auc: float
     vel = 100 if mediana_s <= 5 else max(0.0, 100 * (30 - mediana_s) / 25)
     if auc is None or auc != auc:   # sem AUC (ou NaN): fórmula antiga
         return round(0.3 * formato + 0.5 * acur + 0.2 * vel, 1)
-    return round(0.2 * formato + 0.35 * (100 * auc) + 0.30 * acur + 0.15 * vel, 1)
+    # qualidade primeiro: a velocidade só desempata (vaga demorar 40s é aceitável, nota errada não)
+    return round(0.15 * formato + 0.45 * (100 * auc) + 0.35 * acur + 0.05 * vel, 1)
 
 
 class _CustomOverride:
