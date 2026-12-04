@@ -42,24 +42,55 @@ def filter_skills(new_skills, base_cv: dict) -> list:
     return kept or list(base_cv.get("skills", []))
 
 
+def _claim_terms(dropped, corpus: str) -> list:
+    """Termos que a IA listou como skill mas não existem no currículo ('Kotlin', 'CI/CD', 'Scrum'...).
+    Parênteses e '/' viram pedaços; só vale pedaço curto (até 3 palavras) que também não esteja no currículo."""
+    out = []
+    for s in dropped:
+        parts = re.split(r"[()/,]", str(s))
+        for p in [str(s)] + parts:
+            p = p.strip()
+            if 2 <= len(p) <= 30 and len(p.split()) <= 3 and not _has_term(corpus, p) and p not in out:
+                out.append(p)
+    return out
+
+
+# frase que ADMITE a lacuna ("não tenho Kotlin", "embora sem experiência em X") não é invenção
+_ADMITS = re.compile(r"\b(n[aã]o|sem|ainda|embora|apesar|falta|lacuna|nunca)\b", re.I)
+# citar a vaga/interesse também não é afirmar experiência ("candidatar-me à vaga de KMP")
+_APPLYING = re.compile(r"candidat|\bvaga\b|posi[cç][aã]o|oportunidade|interesse", re.I)
+
+
+def _claims(text: str, terms) -> list:
+    n = _norm(text)
+    return [t for t in terms if _has_term(n, t)]
+
+
 def check_generated(base_cv: dict, job_description: str, summary: str, skills, cover: str):
     """Retorna (summary, skills, cover, issues). issues = lista de avisos legíveis."""
     issues = []
-    support = _numbers(_cv_corpus(base_cv)) | _numbers(job_description)
+    corpus = _cv_corpus(base_cv)
+    support = _numbers(corpus) | _numbers(job_description)
 
     skills_ok = filter_skills(skills, base_cv) if skills else []
     dropped = [s for s in (skills or []) if s not in skills_ok]
     if dropped:
         issues.append(f"skills fora do currículo removidas: {', '.join(map(str, dropped))[:120]}")
+    # a IA que inventa skill na lista costuma afirmar o mesmo no resumo e na carta: barra lá também
+    terms = _claim_terms(dropped, corpus)
 
     if summary and (_numbers(summary) - support):
         issues.append("resumo com número sem lastro — mantido o resumo original")
         summary = ""
+    if summary and _claims(summary, terms):
+        issues.append(f"resumo afirma o que não está no currículo ({', '.join(_claims(summary, terms))[:80]}) — mantido o original")
+        summary = ""
 
     if cover:
         sentences = re.split(r"(?<=[.!?])\s+", cover)
-        kept = [s for s in sentences if not (_numbers(s) - support)]
+        kept = [s for s in sentences
+                if not (_numbers(s) - support) and not (_claims(s, terms) and not _ADMITS.search(s) and not _APPLYING.search(s))]
         if len(kept) < len(sentences):
-            issues.append(f"{len(sentences) - len(kept)} frase(s) da carta com número sem lastro removida(s)")
+            issues.append(f"{len(sentences) - len(kept)} frase(s) da carta sem lastro no currículo removida(s)")
             cover = " ".join(kept)
     return summary, skills_ok, cover, issues

@@ -489,6 +489,23 @@ def test_nota_do_modelo_pesa_separacao_e_prompt_calibrado():
     pr = captured["p"]
     assert "RIGOROSO" in pr and "no máximo 35" in pr and "no máximo 40" in pr and "no máximo 10" in pr
 
+def test_factcheck_barra_afirmacao_inventada_no_texto():
+    # a IA lista "Kotlin" como skill (removida) e depois jura experiência com ele no resumo/carta:
+    # antes só número era checado, então a invenção passava direto pro PDF e pro e-mail
+    cv = {"summary": "Dev mobile.", "skills": ["React Native", "TypeScript"], "experiences": [], "education": []}
+    cover = ("Prezados, escrevo para me candidatar à vaga de Mobile KMP. "
+             "Tenho experiência prática com Kotlin e Jetpack Compose em produção. "
+             "Embora ainda sem Kotlin, domino React Native. "
+             "Trabalho com TypeScript todos os dias.")
+    summ, sk, c, issues = factcheck.check_generated(
+        cv, "vaga kotlin", "Especialista em Kotlin e Jetpack Compose.", ["React Native", "Kotlin", "Jetpack Compose"], cover)
+    assert sk == ["React Native"]
+    assert summ == ""                                   # resumo inventado volta ao original
+    assert "experiência prática com Kotlin" not in c    # afirmação inventada sai
+    assert "candidatar à vaga de Mobile KMP" in c       # citar a vaga não é invenção
+    assert "Embora ainda sem Kotlin" in c               # admitir a lacuna é honesto
+    assert "TypeScript todos os dias" in c
+
 
 if __name__ == "__main__":
     fails = 0
