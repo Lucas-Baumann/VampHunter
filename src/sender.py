@@ -26,19 +26,25 @@ def send_email_application(recipient_email: str, job_title: str, company: str, c
         msg.attach(MIMEText(cover_letter, 'plain', 'utf-8'))
         
         # Anexo do PDF
-        pdf_file = Path(pdf_path)
-        if pdf_file.exists():
-            with open(pdf_file, "rb") as f:
-                part = MIMEApplication(f.read(), Name=pdf_file.name)
-                part['Content-Disposition'] = f'attachment; filename="{pdf_file.name}"'
-                msg.attach(part)
+        pdf_file = Path(pdf_path) if pdf_path else None
+        if not pdf_file or not pdf_file.exists():
+            # antes o e-mail saía SEM currículo e a vaga ficava 'applied'
+            log_print(f"[Sender SMTP] PDF do currículo não encontrado ({pdf_path!r}) — envio para {recipient_email} cancelado.")
+            return False
+        with open(pdf_file, "rb") as f:
+            part = MIMEApplication(f.read(), Name=pdf_file.name)
+            part['Content-Disposition'] = f'attachment; filename="{pdf_file.name}"'
+            msg.attach(part)
                 
         # Conexão SMTP
         server = smtplib.SMTP(Config.SMTP_HOST, Config.SMTP_PORT)
         server.starttls()
         server.login(Config.SMTP_USER, Config.SMTP_PASS)
         server.sendmail(Config.SMTP_USER, recipient_email, msg.as_string())
-        server.quit()
+        try:
+            server.quit()
+        except Exception:
+            pass   # o e-mail JÁ saiu: falhar ao encerrar a conexão não pode marcar 'failed' e reenviar
         
         log_print(f"[Sender SMTP] E-mail enviado com sucesso para {recipient_email}!")
         return True

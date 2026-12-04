@@ -149,9 +149,9 @@ localizacao_regime = local/remoto/presencial; idioma = exigencia de idiomas).
 def evaluate_and_optimize_resume(job_title: str, company: str, job_description: str, base_cv: dict) -> Tuple[None, str, dict, str]:
     """
     Otimiza o curriculo para a vaga e escreve a carta de apresentacao.
-    Retorna: (None, "", cv_otimizado_dict, carta) — o 1o e o 2o itens existem so por compatibilidade:
-    a nota vem de evaluate_match_score() (antes este prompt pedia uma 2a nota que ninguem usava e
-    que as vezes contradizia o motivo).
+    Retorna: (None, origem, cv_otimizado_dict, carta). O 1o item existe so por compatibilidade (a nota vem de
+    evaluate_match_score()). origem = 'llm' ou 'fallback' (IA falhou: curriculo base + carta generica, que NAO
+    deve ser enviada sozinha).
     """
     # cache por hash (vaga+currículo) evita gastar cota gratuita da IA reprocessando a mesma
     # combinação (ex: reruns/testes) — só cacheia resultado real de IA, não o heurístico (é instantâneo)
@@ -167,7 +167,7 @@ def evaluate_and_optimize_resume(job_title: str, company: str, job_description: 
                 optimized_cv["skills"] = json.loads(cached["optimized_skills"])
             except Exception:
                 pass
-        return None, "", optimized_cv, cached.get("cover_letter") or ""
+        return None, "llm", optimized_cv, cached.get("cover_letter") or ""
 
     # Carrega contexto das skills_ia (se existir no .exe ou no sistema de arquivos)
     skills_context = load_skills_context()
@@ -219,6 +219,7 @@ Responda EXATAMENTE neste formato JSON, nesta ordem (sem markdown de bloco de co
     default_letter = f"Prezada equipe da {company},\n\nTenho grande interesse na vaga de {job_title}. Anexo meu curriculo para apreciação.\n\nAtenciosamente,\n{base_cv.get('personal_info', {}).get('name')}"
     cover_letter = default_letter
     parsed = None
+    docs_ok = False
     for attempt in range(2):
         response_text = call_llm(prompt if attempt == 0 else prompt + "\nATENÇÃO: sua resposta anterior não era um JSON válido. "
                                  "Responda SOMENTE com o objeto JSON, começando em { e terminando em }.",
@@ -247,6 +248,7 @@ Responda EXATAMENTE neste formato JSON, nesta ordem (sem markdown de bloco de co
             optimized_cv["skills"] = optimized_skills + [s for s in base_skills if s not in optimized_skills]
             if letter.strip():
                 cover_letter = letter
+                docs_ok = True
             for issue in fc_issues:
                 print(f"[ATS Fact-check] {issue}")
             try:
@@ -256,7 +258,7 @@ Responda EXATAMENTE neste formato JSON, nesta ordem (sem markdown de bloco de co
         except Exception as e:
             print(f"[ATS AI] Resposta da IA (documentos) inválida: {e}")
 
-    return None, "", optimized_cv, cover_letter
+    return None, ("llm" if docs_ok else "fallback"), optimized_cv, cover_letter
 
 def generate_ats_pdf(cv_data: dict, output_path: Path):
     """Gera um curriculo em formato PDF com layout ATS-friendly (limpo e legível por leitores automáticos)."""
@@ -364,15 +366,17 @@ def process_job_ats(job_id: int, job_title: str, company: str, job_description: 
             "match_score": score,
             "match_reason": reason,
             "score_source": score_source,
+            "docs_source": "none",
             "resume_path": "",
             "cover_path": "",
             "cover_letter": ""
         }
 
-    _, _, optimized_cv, cover_letter = evaluate_and_optimize_resume(job_title, company, job_description, base_cv)
+    _, docs_source, optimized_cv, cover_letter = evaluate_and_optimize_resume(job_title, company, job_description, base_cv)
     pdf_filename, cover_filename = _write_docs(job_id, company, optimized_cv, cover_letter)
 
     return {
+        "docs_source": docs_source,
         "match_score": score,
         "match_reason": reason,
         "score_source": score_source,

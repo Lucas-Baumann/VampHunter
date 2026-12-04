@@ -22,7 +22,7 @@ def parse_salary(text: str) -> int:
         try: vals.append(int(m.group(1)))
         except: pass
     # USD fallback ~5x (apenas indicativo)
-    for m in re.finditer(r"\$\s*([\d\.\,]+)", text):
+    for m in re.finditer(r"(?<![Rr])\$\s*([\d\.\,]+)", text):
         try:
             raw = m.group(1).replace(".", "").replace(",", ".")
             v = float(raw)

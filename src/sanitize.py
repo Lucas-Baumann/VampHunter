@@ -10,7 +10,9 @@ import re
 import unicodedata
 
 # zero-width, bidi override, BOM, soft hyphen — usados pra esconder texto de quem revisa
-_INVISIBLE = re.compile("[​-‏‪-‮⁠-⁤⁦-⁩﻿­]")
+_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff\u00ad\U000e0000-\U000e007f]")
+# variation selectors (U+FE00-FE0F incl. o do emoji) só são removidos na sanitização, não contam como "texto oculto"
+_VARSEL = re.compile("[\ufe00-\ufe0f\U000e0100-\U000e01ef]")
 _TAGS = re.compile(r"<[^>]{0,200}>")
 _CTRL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]")
 
@@ -48,9 +50,11 @@ def sanitize_untrusted(text: str, max_len: int = 3000) -> str:
     """Texto puro, sem invisíveis/HTML/controle, espaços normalizados e limitado."""
     t = unicodedata.normalize("NFKC", str(text or ""))
     t = _INVISIBLE.sub("", t)
+    t = _VARSEL.sub("", t)
     t = _CTRL.sub(" ", t)
     t = _TAGS.sub(" ", t)
     t = t.replace("```", "'''")  # não deixa a vaga fechar/abrir bloco de código do prompt
+    t = re.sub(r"-{3,}", "--", t)   # nem forjar a linha '--- FIM DA VAGA ---' que fecha o bloco no prompt
     t = re.sub(r"[ \t]+", " ", t)
     t = re.sub(r"\n{3,}", "\n\n", t).strip()
     if len(t) > max_len:

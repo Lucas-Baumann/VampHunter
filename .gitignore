@@ -41,3 +41,7 @@ Thumbs.db
 dist_novo/
 model_rankings.json
 model_rankings.tmp
+
+# Backup exportado pela GUI (contém chaves e senha SMTP)
+jobautofit_backup_*.json
+*backup*.json

@@ -236,7 +236,7 @@ def generate_profile_readme(username: str, curriculum: dict, old_readme: str = "
     skillicons = _skillicons_from_curriculum(curriculum, username)
 
     # typing lines a partir de curriculum
-    pos = curriculum.get("experiences",[{}])[0].get("position","Desenvolvedor")
+    pos = ((curriculum.get("experiences") or [{}])[0] or {}).get("position") or "Desenvolvedor"
     name = curriculum.get("personal_info",{}).get("name","Seu Nome")
     loc = curriculum.get("personal_info",{}).get("location","Sua Cidade")
     # tenta LLM para bio curta
@@ -463,6 +463,18 @@ def write_repo_output(username: str, repo: str, markdown: str) -> str:
     path.write_text(markdown, encoding="utf-8")
     return str(path)
 
+def _rmtree_force(path: str):
+    """rmtree que apaga também os arquivos somente-leitura de .git (no Windows o ignore_errors deixava a pasta
+    inteira em %TEMP%, com o token na URL do remoto)."""
+    import stat
+    def _onerror(func, p, _exc):
+        try:
+            os.chmod(p, stat.S_IWRITE); func(p)
+        except Exception:
+            pass
+    shutil.rmtree(path, onerror=_onerror)
+
+
 def _git_push_file(username: str, repo: str, token: str, file_content: str, target_path: str, commit_msg: str, extra_files: Dict[str,str]=None, author_name: str = None, author_email: str = None) -> str:
     """Clona repo, sobrescreve arquivo, commit e push. Retorna mensagem."""
     if not token:
@@ -507,9 +519,11 @@ def _git_push_file(username: str, repo: str, token: str, file_content: str, targ
         # esconde token
         err = err.replace(token, "***")
         raise RuntimeError(err)
+    except subprocess.TimeoutExpired as e:
+        # a mensagem padrão traz o comando inteiro, com o token na URL do clone
+        raise RuntimeError(f"git demorou mais de {int(e.timeout)}s e foi cancelado (rede lenta ou GitHub fora do ar)")
     finally:
-        try: shutil.rmtree(tmpdir, ignore_errors=True)
-        except: pass
+        _rmtree_force(tmpdir)
 
 def push_profile_readme(username: str, token: str, markdown: str, workflow: str = None, author_name: str = None, author_email: str = None) -> str:
     extra = {".github/workflows/snake.yml": SNAKE_WORKFLOW.format(username=username)} if workflow is None else {}

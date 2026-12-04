@@ -175,6 +175,7 @@ def run_pipeline(keywords, location, min_score, dry_run=False, enable_linkedin_p
             cover_text = ats_res['cover_letter']
 
             score_source = ats_res.get('score_source', 'llm')
+            docs_source = ats_res.get('docs_source', 'llm')
             if score_source != 'llm':
                 heuristic_count += 1
             job['match_score'] = score
@@ -205,6 +206,10 @@ def run_pipeline(keywords, location, min_score, dry_run=False, enable_linkedin_p
                     # score veio do heurístico (IA indisponível/ilegível): nunca dispara envio
                     # automático — fica na fila de revisão manual.
                     log_print("   -> Score heurístico (IA indisponível) — envio automático bloqueado; indo para 'ready_to_send' (aprovação manual na aba Histórico).")
+                    status = 'ready_to_send'
+                elif docs_source == 'fallback':
+                    # a IA falhou ao escrever currículo/carta: o que existe é o currículo base + carta genérica
+                    log_print("   -> A IA não gerou currículo/carta personalizados (usado o texto padrão) — envio automático bloqueado; revise na aba Histórico.")
                     status = 'ready_to_send'
                 elif not auto_send:
                     log_print("   -> Match aceito! Envio automático desativado — aguardando aprovação manual (aba Histórico).")

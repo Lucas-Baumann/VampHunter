@@ -28,6 +28,11 @@ from gui_tabs.dashboard import DashboardTabMixin
 from gui_tabs.historico import HistoricoTabMixin
 from gui_tabs.perfil_github import PerfilGithubTabMixin
 
+_ENV_KEYS = {"GEMINI_API_KEY","GEMINI_MODEL","LLM_PROVIDER","OLLAMA_HOST","OLLAMA_MODEL","OPENAI_API_KEY","CLAUDE_API_KEY","GROQ_API_KEY","OPENROUTER_API_KEY","OPENROUTER_MODEL",
+             "CUSTOM_LLM_URL","CUSTOM_LLM_KEY","CUSTOM_LLM_MODEL","CUSTOM_LLM_MODELS","GITHUB_TOKEN","SMTP_HOST","SMTP_PORT","SMTP_USER","SMTP_PASS",
+             "WORK_MODE","PRESENCIAL_LOCATION","CONTRACT_TYPE","DAILY_LIMIT"}
+
+
 class App(tb.Window, PerfilTabMixin, BuscaTabMixin, IATabMixin, ExecucaoTabMixin, DashboardTabMixin, HistoricoTabMixin, PerfilGithubTabMixin):
     def __init__(self):
         super().__init__(themename="darkly")
@@ -280,10 +285,16 @@ class App(tb.Window, PerfilTabMixin, BuscaTabMixin, IATabMixin, ExecucaoTabMixin
         bat.bind("<Button-1>", self._on_bat_click)
 
     # Perfil (com import)
+    def _ival(self, var, key, default):
+        """Campo numérico vazio/inválido não derruba o Salvar: mantém o valor já salvo (ou o padrão)."""
+        try:
+            return int(var.get())
+        except Exception:
+            return int((getattr(self, 'search_cfg', None) or {}).get(key, default))
     def save_all(self,silent=False):
         self.curriculum["personal_info"]={"name":self.var_name.get().strip(),"email":self.var_email.get().strip(),"phone":self.var_phone.get().strip(),"location":self.var_location.get().strip(),"linkedin":self.var_linkedin.get().strip(),"github":self.var_github.get().strip()}
         self.curriculum["summary"]=self.txt_summary.get("1.0","end").strip(); save_curriculum(self.curriculum)
-        self.env.update(GEMINI_API_KEY=self.var_gemini_key.get().strip(),GEMINI_MODEL=self.var_gemini_model.get().strip() or "gemini-flash-latest",LLM_PROVIDER=self.var_llm_provider.get().strip().lower(),OLLAMA_HOST=self.var_ollama_host.get().strip(),OLLAMA_MODEL=self.var_ollama_model.get().strip(),OPENAI_API_KEY=self.var_openai_key.get().strip(),CLAUDE_API_KEY=self.var_claude_key.get().strip(),GROQ_API_KEY=self.var_groq_key.get().strip(),OPENROUTER_API_KEY=self.var_openrouter_key.get().strip(),OPENROUTER_MODEL=self.var_openrouter_model.get().strip(),CUSTOM_LLM_URL=self.var_custom_url.get().strip(),CUSTOM_LLM_KEY=self.var_custom_key.get(),CUSTOM_LLM_MODEL=self.var_custom_model.get().strip(),CUSTOM_LLM_MODELS=self.var_custom_models.get().strip().strip(),GITHUB_TOKEN=self.var_github_token.get().strip(),SMTP_HOST=self.var_smtp_host.get().strip(),SMTP_PORT=self.var_smtp_port.get().strip(),SMTP_USER=self.var_smtp_user.get().strip(),SMTP_PASS=self.var_smtp_pass.get().strip(),WORK_MODE=self.var_work_mode.get().strip(),PRESENCIAL_LOCATION=self.var_presencial_loc.get().strip(),CONTRACT_TYPE=self.var_contract.get().strip(),DAILY_LIMIT=str(int(self.var_daily_limit.get())))
+        self.env.update(GEMINI_API_KEY=self.var_gemini_key.get().strip(),GEMINI_MODEL=self.var_gemini_model.get().strip() or "gemini-flash-latest",LLM_PROVIDER=self.var_llm_provider.get().strip().lower(),OLLAMA_HOST=self.var_ollama_host.get().strip(),OLLAMA_MODEL=self.var_ollama_model.get().strip(),OPENAI_API_KEY=self.var_openai_key.get().strip(),CLAUDE_API_KEY=self.var_claude_key.get().strip(),GROQ_API_KEY=self.var_groq_key.get().strip(),OPENROUTER_API_KEY=self.var_openrouter_key.get().strip(),OPENROUTER_MODEL=self.var_openrouter_model.get().strip(),CUSTOM_LLM_URL=self.var_custom_url.get().strip(),CUSTOM_LLM_KEY=self.var_custom_key.get(),CUSTOM_LLM_MODEL=self.var_custom_model.get().strip(),CUSTOM_LLM_MODELS=self.var_custom_models.get().strip().strip(),GITHUB_TOKEN=self.var_github_token.get().strip(),SMTP_HOST=self.var_smtp_host.get().strip(),SMTP_PORT=self.var_smtp_port.get().strip(),SMTP_USER=self.var_smtp_user.get().strip(),SMTP_PASS=self.var_smtp_pass.get().strip(),WORK_MODE=self.var_work_mode.get().strip(),PRESENCIAL_LOCATION=self.var_presencial_loc.get().strip(),CONTRACT_TYPE=self.var_contract.get().strip(),DAILY_LIMIT=str(self._ival(self.var_daily_limit, "daily_limit", 20)))
         save_env_dict(self.env)
         # No .exe, "Executar Automação" roda run_pipeline() no MESMO processo (sem subprocess
         # python.exe separado, que não existe empacotado) — sem isto, Config.LLM_PROVIDER e as
@@ -313,7 +324,7 @@ class App(tb.Window, PerfilTabMixin, BuscaTabMixin, IATabMixin, ExecucaoTabMixin
         except ValueError: Config.SMTP_PORT = 587
         Config.SMTP_USER = self.env.get("SMTP_USER","")
         Config.SMTP_PASS = self.env.get("SMTP_PASS","")
-        cfg={"keywords":[k.strip() for k in self.var_keywords.get().split(",") if k.strip()],"work_mode":self.var_work_mode.get(),"presencial_location":self.var_presencial_loc.get().strip(),"contract_type":self.var_contract.get(),"min_score":int(self.var_min_score.get()),"limit_per_source":int(self.var_limit.get()),"min_salary":int(self.var_min_salary.get()),"level":self.var_level.get(),"exclude_keywords":[k.strip() for k in self.var_exclude.get().split(",") if k.strip()],"min_relevance":int(self.var_min_relevance.get()),"mandatory_words":[k.strip() for k in self.var_mandatory.get().split(",") if k.strip()],"blocked_companies":[k.strip() for k in self.var_blocked.get().split(",") if k.strip()],"max_age_days":int(self.var_max_age.get()),"only_pcd":bool(self.var_only_pcd.get()),"english_filter":self.var_english.get(),"daily_limit":int(self.var_daily_limit.get()),"enable_linkedin_posts":bool(self.var_enable_linkedin_posts.get()),"linkedin_posts_limit":int(self.var_linkedin_posts_limit.get()),"auto_send":bool(self.var_auto_send.get())}
+        cfg={"keywords":[k.strip() for k in self.var_keywords.get().split(",") if k.strip()],"work_mode":self.var_work_mode.get(),"presencial_location":self.var_presencial_loc.get().strip(),"contract_type":self.var_contract.get(),"min_score":self._ival(self.var_min_score, "min_score", 60),"limit_per_source":self._ival(self.var_limit, "limit_per_source", 8),"min_salary":self._ival(self.var_min_salary, "min_salary", 0),"level":self.var_level.get(),"exclude_keywords":[k.strip() for k in self.var_exclude.get().split(",") if k.strip()],"min_relevance":self._ival(self.var_min_relevance, "min_relevance", 3),"mandatory_words":[k.strip() for k in self.var_mandatory.get().split(",") if k.strip()],"blocked_companies":[k.strip() for k in self.var_blocked.get().split(",") if k.strip()],"max_age_days":self._ival(self.var_max_age, "max_age_days", 0),"only_pcd":bool(self.var_only_pcd.get()),"english_filter":self.var_english.get(),"daily_limit":self._ival(self.var_daily_limit, "daily_limit", 20),"enable_linkedin_posts":bool(self.var_enable_linkedin_posts.get()),"linkedin_posts_limit":self._ival(self.var_linkedin_posts_limit, "linkedin_posts_limit", 10),"auto_send":bool(self.var_auto_send.get())}
         save_search_config(cfg); self.search_cfg=cfg
         if not silent: messagebox.showinfo("Salvo","Salvo em curriculum_base.json, .env, search_config.json")
         try: self.log_text.insert(tk.END,"[Save] ok\n"); self.log_text.see(tk.END)
@@ -338,11 +349,13 @@ class App(tb.Window, PerfilTabMixin, BuscaTabMixin, IATabMixin, ExecucaoTabMixin
                 self.curriculum=data["curriculum"]; save_curriculum(self.curriculum)
                 pi=self.curriculum.get("personal_info",{}); self.var_name.set(pi.get("name","")); self.var_email.set(pi.get("email","")); self.var_phone.set(pi.get("phone","")); self.var_location.set(pi.get("location","")); self.var_linkedin.set(pi.get("linkedin","")); self.var_github.set(pi.get("github","")); self.txt_summary.delete("1.0",tk.END); self.txt_summary.insert("1.0",self.curriculum.get("summary","")); self._refresh_skills_list(); self._refresh_exp_list(); self._refresh_edu_list()
             if "search_config" in data:
-                sc=data["search_config"]; self.var_keywords.set(", ".join(sc.get("keywords",[]))); self.var_work_mode.set(sc.get("work_mode","remoto")); self.var_presencial_loc.set(sc.get("presencial_location","")); self.var_contract.set(sc.get("contract_type","indiferente")); self.var_min_score.set(sc.get("min_score",60)); self.var_limit.set(sc.get("limit_per_source",8)); self.var_min_salary.set(sc.get("min_salary",0)); self.var_level.set(sc.get("level","indiferente")); self.var_exclude.set(", ".join(sc.get("exclude_keywords",[]))); self.var_mandatory.set(", ".join(sc.get("mandatory_words",[]))); self.var_min_relevance.set(sc.get("min_relevance",3)); self.var_blocked.set(", ".join(sc.get("blocked_companies",[]))); self.var_max_age.set(sc.get("max_age_days",0)); self.var_only_pcd.set(sc.get("only_pcd",False)); self.var_english.set(sc.get("english_filter","indiferente")); self.var_daily_limit.set(sc.get("daily_limit",20)); save_search_config(sc)
+                sc=data["search_config"]; self.var_keywords.set(", ".join(sc.get("keywords",[]))); self.var_work_mode.set(sc.get("work_mode","remoto")); self.var_presencial_loc.set(sc.get("presencial_location","")); self.var_contract.set(sc.get("contract_type","indiferente")); self.var_min_score.set(sc.get("min_score",60)); self.var_limit.set(sc.get("limit_per_source",8)); self.var_min_salary.set(sc.get("min_salary",0)); self.var_level.set(sc.get("level","indiferente")); self.var_exclude.set(", ".join(sc.get("exclude_keywords",[]))); self.var_mandatory.set(", ".join(sc.get("mandatory_words",[]))); self.var_min_relevance.set(sc.get("min_relevance",3)); self.var_blocked.set(", ".join(sc.get("blocked_companies",[]))); self.var_max_age.set(sc.get("max_age_days",0)); self.var_only_pcd.set(sc.get("only_pcd",False)); self.var_english.set(sc.get("english_filter","indiferente")); self.var_daily_limit.set(sc.get("daily_limit",20)); self.var_auto_send.set(bool(sc.get("auto_send",False))); self.var_enable_linkedin_posts.set(bool(sc.get("enable_linkedin_posts",False))); self.var_linkedin_posts_limit.set(sc.get("linkedin_posts_limit",self.var_linkedin_posts_limit.get())); save_search_config(sc)
             if "env" in data:
                 # antes o import não lia essa seção de volta em lugar nenhum - nem as 4 chaves
                 # que o export antigo salvava. Agora repopula todos os campos de IA/SMTP/GitHub.
-                self.env.update(data["env"]); save_env_dict(self.env)
+                # Só chaves conhecidas: um backup alheio não pode gravar variável qualquer no .env
+                # (ex.: apontar CUSTOM_LLM_URL/SMTP_HOST pra um servidor do atacante já está na lista, por isso o aviso abaixo).
+                self.env.update({k: str(v) for k, v in (data["env"] or {}).items() if k in _ENV_KEYS}); save_env_dict(self.env)
                 self.var_gemini_key.set(self.env.get("GEMINI_API_KEY","")); self.var_gemini_model.set(self.env.get("GEMINI_MODEL","gemini-flash-latest"))
                 self.var_llm_provider.set(self.env.get("LLM_PROVIDER","gemini"))
                 self.var_ollama_host.set(self.env.get("OLLAMA_HOST","http://localhost:11434")); self.var_ollama_model.set(self.env.get("OLLAMA_MODEL","llama3:latest"))
@@ -351,7 +364,7 @@ class App(tb.Window, PerfilTabMixin, BuscaTabMixin, IATabMixin, ExecucaoTabMixin
                 self.var_custom_url.set(self.env.get("CUSTOM_LLM_URL","")); self.var_custom_key.set(self.env.get("CUSTOM_LLM_KEY","")); self.var_custom_model.set(self.env.get("CUSTOM_LLM_MODEL","")); self.var_custom_models.set(self.env.get("CUSTOM_LLM_MODELS",""))
                 self.var_smtp_host.set(self.env.get("SMTP_HOST","smtp.gmail.com")); self.var_smtp_port.set(self.env.get("SMTP_PORT","587")); self.var_smtp_user.set(self.env.get("SMTP_USER","")); self.var_smtp_pass.set(self.env.get("SMTP_PASS",""))
                 self.var_github_token.set(self.env.get("GITHUB_TOKEN",""))
-            messagebox.showinfo("Importar","Importado com sucesso!")
+            messagebox.showinfo("Importar","Importado com sucesso!\n\nConfira a aba IA & Conexões (URL da IA, servidor SMTP) antes de usar: um backup de outra pessoa pode trazer endereços que você não reconhece.")
         except Exception as e: messagebox.showerror("Importar",str(e))
 
 

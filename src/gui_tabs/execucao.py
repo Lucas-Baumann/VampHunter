@@ -120,6 +120,9 @@ class ExecucaoTabMixin:
             out=BASE_DIR/"output"/"_preview_cv.pdf"; generate_ats_pdf(self.curriculum,out); webbrowser.open(out.as_uri()); self._log(f"[Preview] {out}")
         except Exception as e: messagebox.showerror("Preview",str(e))
     def run_automation(self):
+        # trocar de tema recria os botões (Executar volta a ficar ativo): sem isto dava pra iniciar um 2º pipeline em paralelo
+        if getattr(self, '_pipeline_running', False):
+            messagebox.showinfo('Execução','Já há uma execução em andamento. Aguarde ou use Parar.'); return
         if not self.var_name.get().strip(): messagebox.showwarning("Validação","Informe nome"); self.nb.select(self.tab_perfil); return
         kws=[k.strip() for k in self.var_keywords.get().split(",") if k.strip()]
         if not kws:
@@ -164,7 +167,7 @@ class ExecucaoTabMixin:
         self.progress.start(12); self._log("\n=== Iniciando ===")
         loc="Brasil" if self.var_work_mode.get()=="remoto" else (self.var_presencial_loc.get().strip() or "Brasil")
         min_score=int(self.var_min_score.get()); dry_run=bool(self.var_dry_run.get())
-        self.proc=None; self.stop_requested=False
+        self.proc=None; self.stop_requested=False; self._pipeline_running=True
         # No .exe congelado não existe python/main.py separado pra chamar via subprocess —
         # roda o pipeline no mesmo processo. "Parar" então não mata um processo externo: usa
         # o should_stop de run_pipeline, então não é instantâneo (termina a vaga em andamento).
@@ -173,7 +176,8 @@ class ExecucaoTabMixin:
         def target():
             try:
                 if frozen:
-                    from main import run_pipeline
+                    # 'main' no .exe é o launcher da raiz (sem run_pipeline): o módulo real é src.main
+                    from src.main import run_pipeline
                     import contextlib
                     class _LogStream:
                         def __init__(self, log_fn): self.log_fn=log_fn; self._buf=""
@@ -187,11 +191,11 @@ class ExecucaoTabMixin:
                         run_pipeline(kws, loc, min_score, dry_run=dry_run, should_stop=lambda: self.stop_requested, skip_ai_check=ai_checked)
                     self._log("\n=== Finalizado ===" if not self.stop_requested else "\n=== Parado ===")
                 else:
-                    cmd=[sys.executable,str(BASE_DIR/"main.py"),"--keywords",*kws,"--location",loc,"--min-score",str(min_score)]
+                    cmd=[sys.executable,"-u",str(BASE_DIR/"main.py"),"--keywords",*kws,"--location",loc,"--min-score",str(min_score)]
                     if dry_run: cmd.append("--dry-run")
                     if ai_checked: cmd.append("--skip-ai-check")
                     self._log(f"Comando: {' '.join(cmd)}")
-                    self.proc=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",cwd=str(BASE_DIR))
+                    self.proc=subprocess.Popen(cmd,stdout=subprocess.PIPE,stderr=subprocess.STDOUT,text=True,encoding="utf-8",errors="replace",cwd=str(BASE_DIR),env={**os.environ,"PYTHONIOENCODING":"utf-8"})
                     for line in self.proc.stdout:
                         if self.stop_requested:
                             try: self.proc.terminate()
@@ -205,6 +209,7 @@ class ExecucaoTabMixin:
                 # mesma razão do _log: essas chamadas mexem em widgets Tk e o botão/progress
                 # são widgets também — precisam rodar no thread principal, não aqui.
                 def _finish():
+                    self._pipeline_running=False
                     self.progress.stop(); self.btn_run.configure(state="normal"); self.btn_stop.configure(state="disabled")
                     self._refresh_hist(); self._refresh_dashboard()
                 self.after(0, _finish)
