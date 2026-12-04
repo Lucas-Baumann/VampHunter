@@ -360,7 +360,7 @@ class IATabMixin:
         except Exception:
             salvo=False
         self.lbl_discover.configure(text=f"✓ Principal: {res[0]['model']} (nota {res[0]['nota']}) + {len(res)-1} reserva(s). "+("Já salvo." if salvo else "Clique em Salvar.")+(f" (ranking salvo de {cached_at})" if cached_at else ""),text_color=t["success"])
-        linhas="\n".join(f"{i}. {r['model']}\n    nota {r['nota']}  ·  formato {r['formato']}%  ·  erro médio {r['erro_medio']} pts  ·  {r['mediana_s']}s/vaga" for i,r in enumerate(res,1))
+        linhas="\n".join(f"{i}. {r['model']}\n    nota {r['nota']}  ·  separa boa x ruim {r['separacao']}%  ·  erro médio {r['erro_medio']} pts  ·  {r['mediana_s']}s/vaga" if r.get("separacao") is not None else f"{i}. {r['model']}\n    nota {r['nota']}  ·  formato {r['formato']}%  ·  erro médio {r['erro_medio']} pts  ·  {r['mediana_s']}s/vaga" for i,r in enumerate(res,1))
         messagebox.showinfo("Melhores modelos",f"Ranking (vagas de exemplo):\n\n{linhas}\n\nO 1º virou o modelo principal e os demais, reservas automáticas.\n"+("Já salvo — use 'Testar Conexão' para conferir." if salvo else "Clique em 'Salvar' para guardar."))
 
     def test_gemini(self):

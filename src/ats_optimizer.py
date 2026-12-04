@@ -84,6 +84,14 @@ Descricao:
 Calcule a porcentagem de compatibilidade (0 a 100) entre a vaga e o currículo, e explique
 brevemente o motivo. NÃO reescreva nada do currículo aqui.
 
+Seja RIGOROSO e use a escala inteira: a maioria das vagas reais deve ficar ABAIXO de 60. Só dê 80 ou
+mais quando a tecnologia principal E a senioridade pedida batem com o currículo. Tetos obrigatórios
+(aplique o MENOR que valer):
+- tecnologia/stack principal da vaga AUSENTE das skills e experiências do currículo: no máximo 35;
+- vaga pede nível acima do candidato (sênior, especialista, líder, ou anos de experiência bem acima
+  dos que o currículo mostra): no máximo 40;
+- vaga fora da área de tecnologia em que o candidato atua: no máximo 10.
+
 Responda EXATAMENTE no seguinte formato JSON (sem markdown de bloco de codigo):
 {{
   "match_score": 85,

@@ -472,6 +472,23 @@ def test_gui_reaproveita_ranking_salvo_sem_refazer():
             Config.BASE_DIR = old
             app.destroy()
 
+def test_nota_do_modelo_pesa_separacao_e_prompt_calibrado():
+    # separação boa x ruim: 1.0 separa sempre, 0.5 é chute, NaN sem os dois grupos
+    assert modelrank.auc_boa_vs_ruim([(90, 80), (10, 30), (5, 20)]) == 1.0
+    assert modelrank.auc_boa_vs_ruim([(90, 50), (10, 50)]) == 0.5
+    assert modelrank.auc_boa_vs_ruim([(90, 80)]) != modelrank.auc_boa_vs_ruim([(90, 80)])   # NaN
+    # mesmo erro médio e velocidade: quem SEPARA melhor ganha (antes só contavam formato/erro/velocidade)
+    assert modelrank.compute_nota(100, 20, 3, auc=0.98) > modelrank.compute_nota(100, 20, 3, auc=0.70)
+    assert modelrank.compute_nota(100, 20, 3) == modelrank.compute_nota(100, 20, 3, auc=float("nan"))   # sem AUC = fórmula antiga
+    # o prompt de score leva o rigor e os tetos que derrubaram o viés de +40 pra +14 no benchmark real
+    captured = {}
+    cv = {"skills": ["React Native"], "personal_info": {"name": "X"}}
+    with mock.patch.object(ats_optimizer, "call_llm", side_effect=lambda pr: captured.setdefault("p", pr) and ""), \
+         mock.patch.object(ats_optimizer, "load_skills_context", return_value=""):
+        ats_optimizer.evaluate_match_score("Dev", "Acme", "descricao", cv)
+    pr = captured["p"]
+    assert "RIGOROSO" in pr and "no máximo 35" in pr and "no máximo 40" in pr and "no máximo 10" in pr
+
 
 if __name__ == "__main__":
     fails = 0

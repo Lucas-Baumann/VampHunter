@@ -113,10 +113,25 @@ def _guarded(fn, seconds):
     return True, box["v"]
 
 
-def compute_nota(formato: float, erro_medio: float, mediana_s: float) -> float:
+def auc_boa_vs_ruim(pares: list) -> float:
+    """pares = [(nota_esperada, nota_do_modelo)]. Chance de uma vaga BOA (esperada >= 60) receber nota
+    maior que uma RUIM (<= 30): 1.0 = separa sempre, 0.5 = chute. É o que importa pro app — o corte
+    de envio é um limiar, e um modelo que ordena bem mas dá notas altas demais se corrige com o prompt."""
+    boas = [m for e, m in pares if e >= 60]
+    ruins = [m for e, m in pares if e <= 30]
+    if not boas or not ruins:
+        return float("nan")
+    return sum((b > r) + 0.5 * (b == r) for b in boas for r in ruins) / (len(boas) * len(ruins))
+
+
+def compute_nota(formato: float, erro_medio: float, mediana_s: float, auc: float = None) -> float:
+    """0-100. Com `auc` (separação boa x ruim) ele pesa mais que velocidade e formato — antes um
+    modelo rápido que dava 63 pra vaga péssima ganhava de um modelo preciso porém lento."""
     acur = max(0.0, 100 - erro_medio)
     vel = 100 if mediana_s <= 5 else max(0.0, 100 * (30 - mediana_s) / 25)
-    return round(0.3 * formato + 0.5 * acur + 0.2 * vel, 1)
+    if auc is None or auc != auc:   # sem AUC (ou NaN): fórmula antiga
+        return round(0.3 * formato + 0.5 * acur + 0.2 * vel, 1)
+    return round(0.2 * formato + 0.35 * (100 * auc) + 0.30 * acur + 0.15 * vel, 1)
 
 
 class _CustomOverride:
@@ -190,7 +205,7 @@ def rank_models(chat_url: str, api_key: str, models: list = None, top: int = 5, 
         if over():
             say("Tempo limite do teste atingido — usando o que já foi avaliado.")
             break
-        errs, lat, ok, fails = [], [], 0, 0
+        errs, lat, ok, fails, pares = [], [], 0, 0, []
         for ji, (title, company, desc, ref) in enumerate(DEMO_JOBS, 1):
             if stop():
                 return []
@@ -203,6 +218,7 @@ def rank_models(chat_url: str, api_key: str, models: list = None, top: int = 5, 
                 ok += 1
                 fails = 0
                 errs.append(abs(res[0] - ref))
+                pares.append((ref, res[0]))
             else:
                 fails += 1
                 if fails >= MAX_CONSECUTIVE_FAILS:   # disjuntor: não insiste num modelo ruim
@@ -211,8 +227,10 @@ def rank_models(chat_url: str, api_key: str, models: list = None, top: int = 5, 
         formato = 100 * ok / len(DEMO_JOBS)
         mae = statistics.mean(errs) if errs else 100.0
         med = statistics.median(lat)
-        results.append({"model": m, "nota": compute_nota(formato, mae, med), "formato": round(formato),
-                        "erro_medio": round(mae, 1), "mediana_s": round(med, 1)})
+        auc = auc_boa_vs_ruim(pares)
+        results.append({"model": m, "nota": compute_nota(formato, mae, med, auc), "formato": round(formato),
+                        "erro_medio": round(mae, 1), "mediana_s": round(med, 1),
+                        "separacao": None if auc != auc else round(100 * auc)})
     results.sort(key=lambda r: -r["nota"])
     return results[:top]
 

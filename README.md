@@ -152,7 +152,7 @@ cp curriculum_base.example.json curriculum_base.json
 | Palavras-chave | *Desenvolvedor Python, Python Developer* | Termos usados na busca das vagas |
 | Modo de trabalho | remoto | remoto / presencial / híbrido / indiferente |
 | Tipo de contrato | indiferente | CLT / PJ / indiferente |
-| Match mínimo | 60% | Só processa/envia vagas com aderência ATS igual ou acima deste valor |
+| Match mínimo | 60% | Só processa/envia vagas com aderência ATS igual ou acima deste valor. A IA pontua de forma rigorosa (a maioria das vagas fica abaixo de 60), então 60% já é um corte seletivo; 80% quase nunca é atingido |
 | Limite por fonte | 8 | Máximo de vagas coletadas por plataforma a cada execução |
 | Salário mínimo | 0 (sem filtro) | Ignora vagas abaixo do valor informado |
 | Nível | indiferente | Júnior / Pleno / Sênior / indiferente |

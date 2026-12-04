@@ -109,7 +109,7 @@ def rodar(models, url):
                 fmt_ok += 1; errs.append(abs(score - ref)); fails = 0
             else:
                 fails += 1
-            rows.append({"id": jid, "ref": ref, "score": score if src == "llm" else None, "origem": src, "seg": round(dt, 1)})
+            rows.append({"id": jid, "ref": ref, "score": score if src == "llm" else None, "origem": src, "seg": round(dt, 1), "motivo": reason})
             time.sleep(1.6)  # ~35 req/min: abaixo do limite de 40 RPM do plano gratuito
             if fails >= 4:   # disjuntor: 4 falhas seguidas, desiste desse modelo
                 print(f"    ! {m}: 4 falhas seguidas, pulando o resto")
@@ -118,7 +118,8 @@ def rodar(models, url):
         formato = 100 * fmt_ok / n
         mae = statistics.mean(errs) if errs else 100
         med = statistics.median(lat)
-        nota = modelrank.compute_nota(formato, mae, med)
+        auc = modelrank.auc_boa_vs_ruim([(r['ref'], r['score']) for r in rows if r['score'] is not None])
+        nota = modelrank.compute_nota(formato, mae, med, auc)
         results.append({"modelo": m, "nota": round(nota, 1), "formato": round(formato), "erro_medio": round(mae, 1), "mediana_s": round(med, 1), "linhas": rows})
         print(f"  {nota:5.1f}  {m}   formato {formato:.0f}% | erro médio {mae:.1f} pts | mediana {med:.1f}s")
     results.sort(key=lambda r: -r["nota"])
