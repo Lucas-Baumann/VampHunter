@@ -540,7 +540,12 @@ TEXTO DO CURRÍCULO:
         if not resp: return {}
         data = llm.extract_json(resp)
         # valida chaves mínimas
-        if data and "personal_info" in data and "experiences" in data:
+        if isinstance(data, dict) and isinstance(data.get("experiences"), list):
+            # a IA às vezes devolve null/tipo errado: normaliza em vez de derrubar a importação
+            if not isinstance(data.get("personal_info"), dict): data["personal_info"] = {}
+            for _k in ("skills", "education", "languages"):
+                if not isinstance(data.get(_k), list): data[_k] = []
+            data["summary"] = str(data.get("summary") or "")
             return data
     except Exception as e:
         print(f"[Importer][LLM] falhou: {e}")
@@ -553,7 +558,10 @@ def import_file_to_curriculum(file_path: Path) -> dict:
     elif ext in (".docx",".doc"):
         txt = extract_text_from_docx(file_path)
     elif ext in (".txt",".md"):
-        txt = file_path.read_text(encoding="utf-8", errors="ignore")
+        try:
+            txt = file_path.read_text(encoding="utf-8")
+        except UnicodeDecodeError:
+            txt = file_path.read_text(encoding="cp1252", errors="replace")   # TXT salvo em ANSI no Windows: errors='ignore' apagava os acentos
     else:
         raise ValueError("Formato não suportado. Use PDF, DOCX ou TXT.")
     # tenta LLM primeiro se configurada (melhor análise)

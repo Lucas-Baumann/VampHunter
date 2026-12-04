@@ -235,6 +235,8 @@ class PerfilGithubTabMixin:
             return
         self.save_all(silent=True)
         use_llm=bool(self.var_profile_use_llm.get())
+        pi=self.curriculum.get('personal_info',{})
+        if not messagebox.askyesno('Publicar no GitHub',f"O README será publicado em github.com/{user}/{user} (público) e inclui:\n\n• e-mail: {pi.get('email') or '—'}\n• telefone: {pi.get('phone') or '—'}\n• LinkedIn: {pi.get('linkedin') or '—'}\n\nPublicar?"): return
         self.txt_profile_log.insert(tk.END,f"\n[Perfil Push] Gerando e enviando para {user}/{user}...\n"); self.update_idletasks()
         try:
             from profile_generator import fetch_old_readme, generate_profile_readme, push_profile_readme

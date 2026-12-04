@@ -112,7 +112,7 @@ class App(tb.Window, PerfilTabMixin, BuscaTabMixin, IATabMixin, ExecucaoTabMixin
         self.var_only_pcd=tk.BooleanVar(value=self.search_cfg.get("only_pcd",False))
         self.var_english=tk.StringVar(value=self.search_cfg.get("english_filter","indiferente"))
         self.var_daily_limit=tk.IntVar(value=self.search_cfg.get("daily_limit",20))
-        self.var_auto_send=tk.BooleanVar(value=self.search_cfg.get("auto_send",True))
+        self.var_auto_send=tk.BooleanVar(value=self.search_cfg.get("auto_send",False))
         self.var_enable_linkedin_posts=tk.BooleanVar(value=self.search_cfg.get("enable_linkedin_posts",True))
         self.var_linkedin_posts_limit=tk.IntVar(value=self.search_cfg.get("linkedin_posts_limit", self.search_cfg.get("limit_per_source",8)))
         _gh_url=self.curriculum.get("personal_info",{}).get("github","")

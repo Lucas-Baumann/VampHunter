@@ -58,6 +58,11 @@ def run_pipeline(keywords, location, min_score, dry_run=False, enable_linkedin_p
 
     # 1. Inicializar Banco de Dados
     init_db()
+    try:
+        from db import recover_interrupted_sends
+        recover_interrupted_sends()
+    except Exception as e:
+        log_print(f"[Main] Recuperação de envios interrompidos falhou: {e}")
     # CURRENT_TIMESTAMP do SQLite (usado em created_at, db.py) é UTC — usar datetime.now()
     # (hora local) aqui misturava os dois: no Brasil (UTC-3), o relatório "desta sessão"
     # acabava puxando vagas de até 3h ANTES do início real da execução.
@@ -85,7 +90,7 @@ def run_pipeline(keywords, location, min_score, dry_run=False, enable_linkedin_p
         log_print("[*] Posts de recrutadores LinkedIn: DESATIVADO")
 
     # envio automático x fila de revisão manual (aba Histórico da GUI)
-    auto_send = bool(filter_cfg.get("auto_send", True))
+    auto_send = bool(filter_cfg.get("auto_send", False))   # opt-in: envio automático só se a pessoa ligar
     if not auto_send:
         log_print("[*] Envio automático: DESATIVADO — vagas aprovadas ficam em 'ready_to_send' aguardando aprovação manual na aba Histórico.")
 
@@ -221,8 +226,11 @@ def run_pipeline(keywords, location, min_score, dry_run=False, enable_linkedin_p
                     status = 'ready_to_send'
                 else:
                     log_print("   -> Match aceito! Disparando envio/automação...")
+                    # grava antes: se o app fechar no meio do envio, a vaga NÃO volta pra fila de reprocessamento (reenvio)
+                    update_job_status(job['id'], 'sending')
                     status = apply_to_job(job, pdf_path, cover_text)
-                    log_send_attempt(job['id'])
+                    if status == 'applied':
+                        log_send_attempt(job['id'])   # só conta no limite diário o envio que de fato saiu
 
                 update_job_status(job['id'], status, resume_path=pdf_path, cover_path=cover_path)
                 job['status'] = status

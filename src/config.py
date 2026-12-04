@@ -61,16 +61,24 @@ if is_frozen:
                       "linkedin_session.json", "gupy_session.json",
                       "output", "reports", "output_github", "output_github_test", "logs")
 
-    def _migrate_data_from(_src_dir: Path):
+    def _migrate_data_from(_src_dir: Path, _need_marker: bool = False):
         if _src_dir == BASE_DIR or not _src_dir.exists():
             return
+        # pasta legada = onde o .exe foi colocado (Downloads, Área de Trabalho...): só migra se ali houver dados do app,
+        # senão levaria embora pastas comuns chamadas 'output', 'reports' ou 'logs' que não são nossas
+        if _need_marker and not any((_src_dir / _m).exists() for _m in (".env", "curriculum_base.json", "jobs.db")):
+            return
+        _db_failed = False
         for _name in _DATA_ENTRIES:
             _src, _dst = _src_dir / _name, BASE_DIR / _name
+            if _db_failed and _name in ("jobs.db-wal", "jobs.db-shm"):
+                continue   # o banco não foi movido: o -wal/-shm sozinhos deixariam um banco inconsistente
             if _src.exists() and not _dst.exists():
                 try:
                     shutil.move(str(_src), str(_dst))
                 except Exception:
-                    pass
+                    if _name == "jobs.db":
+                        _db_failed = True
 
     # Migração do rebrand JobAutoFit -> VampHunter: quem já usava a versão anterior tem tudo
     # (currículo, banco, sessão do LinkedIn/Gupy já logada) na pasta com o nome antigo -
@@ -80,12 +88,21 @@ if is_frozen:
     # Migração histórica (instalações bem antigas): versões anteriores ao LOCALAPPDATA
     # gravavam tudo do lado do .exe — mesmo tratamento, só que a partir da pasta do .exe.
     if not _is_dev_build:
-        _migrate_data_from(_legacy_dir)
+        _migrate_data_from(_legacy_dir, _need_marker=True)
 else:
     BASE_DIR = _project_root
 env_path = BASE_DIR / ".env"
 if env_path.exists():
     load_dotenv(env_path)
+
+
+def _env_int(name: str, default: int) -> int:
+    """int() de variável do .env sem derrubar o app na importação se o valor não for número."""
+    try:
+        return int(os.getenv(name) or default)
+    except (TypeError, ValueError):
+        return default
+
 
 class Config:
     # Diretores
@@ -126,7 +143,7 @@ class Config:
 
     # SMTP
     SMTP_HOST = os.getenv("SMTP_HOST") or "smtp.gmail.com"
-    SMTP_PORT = int(os.getenv("SMTP_PORT") or "587")  # "or" cobre tanto var ausente quanto salva vazia (ex: GUI limpou o campo)
+    SMTP_PORT = _env_int("SMTP_PORT", 587)  # "or" cobre tanto var ausente quanto salva vazia (ex: GUI limpou o campo)
     SMTP_USER = os.getenv("SMTP_USER", "")
     SMTP_PASS = os.getenv("SMTP_PASS", "")
 
@@ -152,7 +169,7 @@ class Config:
     # Notificações
     TELEGRAM_BOT_TOKEN = os.getenv("TELEGRAM_BOT_TOKEN", "")
     TELEGRAM_CHAT_ID = os.getenv("TELEGRAM_CHAT_ID", "")
-    DAILY_LIMIT = int(os.getenv("DAILY_LIMIT", "20") or 20)
+    DAILY_LIMIT = _env_int("DAILY_LIMIT", 20)
 
     # Criar diretórios se não existirem
     OUTPUT_DIR.mkdir(exist_ok=True)

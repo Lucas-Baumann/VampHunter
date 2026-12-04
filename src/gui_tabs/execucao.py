@@ -121,6 +121,8 @@ class ExecucaoTabMixin:
         except Exception as e: messagebox.showerror("Preview",str(e))
     def run_automation(self):
         # trocar de tema recria os botões (Executar volta a ficar ativo): sem isto dava pra iniciar um 2º pipeline em paralelo
+        if getattr(self, '_discovering', False):
+            messagebox.showinfo('Execução','O ranking de modelos ainda está rodando (ele usa a IA temporariamente). Aguarde ou cancele na aba IA & Conexões.'); return
         if getattr(self, '_pipeline_running', False):
             messagebox.showinfo('Execução','Já há uma execução em andamento. Aguarde ou use Parar.'); return
         if not self.var_name.get().strip(): messagebox.showwarning("Validação","Informe nome"); self.nb.select(self.tab_perfil); return

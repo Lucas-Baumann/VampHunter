@@ -40,7 +40,7 @@ class HistoricoTabMixin:
         self.btn_approve_send=ctk.CTkButton(actions,text="✔ Aprovar e Enviar (selecionada)",fg_color=t["success"],
                                              hover_color=t["border"],command=self.approve_and_send_selected)
         self.btn_approve_send.pack(side="left",padx=(0,4))
-        info_icon(actions,"Só funciona em vagas com status 'ready_to_send' (fila de revisão — ative em\nBusca & Filtros → desmarcar 'Enviar automaticamente'). Envia com o PDF/carta já gerados.").pack(side="left")
+        info_icon(actions,"Só funciona em vagas com status 'ready_to_send' (fila de revisão: vagas com sinal de risco, IA fora,\ne-mail que não bate com a empresa, ou com o envio automático desligado). Envia por e-mail (SMTP) com o\nPDF/carta já gerados; vagas sem e-mail ficam 'prepared' — use 'Abrir e preencher'.").pack(side="left")
         ctk.CTkButton(actions,text="📝 Marcar Outcome",fg_color="transparent",border_width=1,border_color=t["primary"],
                       text_color=t["primary"],hover_color=t["window_bg"],command=self.mark_job_outcome).pack(side="left",padx=(16,4))
         info_icon(actions,"Registra o resultado real da candidatura (entrevista, rejeitado, proposta...) - aceita\nselecionar várias vagas de uma vez (ctrl/shift+clique na lista) e marca o mesmo outcome\npra todas. Útil para no futuro avaliar se o score da IA realmente prediz sucesso.").pack(side="left")
@@ -53,8 +53,11 @@ class HistoricoTabMixin:
         actions2=ctk.CTkFrame(top, fg_color="transparent"); actions2.pack(fill="x", pady=(8,0))
         ctk.CTkButton(actions2,text="✅ Marcar como enviada",fg_color="transparent",border_width=1,border_color=t["success"],
                       text_color=t["success"],hover_color=t["window_bg"],command=self.mark_applied_selected).pack(side="left",padx=(0,16))
+        ctk.CTkButton(actions2,text="🌐 Abrir e preencher",fg_color="transparent",border_width=1,border_color=t["primary"],
+                      text_color=t["primary"],hover_color=t["window_bg"],command=self.open_apply_selected).pack(side="left",padx=(0,4))
+        info_icon(actions2,"Gupy/LinkedIn: abre a vaga num navegador (com a sua sessão salva) e, na Gupy, anexa o PDF.\nO app NUNCA envia a candidatura: você revisa e finaliza na janela, e depois usa 'Marcar como enviada'.\nNão conta no limite diário.").pack(side="left")
         ctk.CTkButton(actions2,text="📂 Abrir PDF/Carta",fg_color="transparent",border_width=1,border_color=t["border"],
-                      text_color=t["text"],hover_color=t["window_bg"],command=self.open_docs_selected).pack(side="left")
+                      text_color=t["text"],hover_color=t["window_bg"],command=self.open_docs_selected).pack(side="left",padx=(12,0))
         ctk.CTkButton(actions2,text="📨 Follow-up",fg_color="transparent",border_width=1,border_color=t["primary"],
                       text_color=t["primary"],hover_color=t["window_bg"],command=self.open_followup_dialog).pack(side="left",padx=(16,4))
         info_icon(actions2,"Lista candidaturas realmente enviadas (status 'applied') sem resposta há N dias e gera um\nrascunho de e-mail de follow-up. Nada é enviado sozinho: você revisa, copia ou abre no\nseu e-mail. Máximo de 2 follow-ups por vaga.").pack(side="left")
@@ -109,7 +112,7 @@ class HistoricoTabMixin:
         try:
             from db import get_job
             row=get_job(int(sel[0]))
-            if row and row["url"]: webbrowser.open(row["url"])
+            if row and row["url"] and str(row["url"]).lower().startswith(("http://","https://")): webbrowser.open(row["url"])
         except Exception: pass
     def approve_and_send_selected(self):
         sel=self.tree.selection()
@@ -135,6 +138,9 @@ class HistoricoTabMixin:
                     return
         except Exception:
             pass
+        dest=(row["contact_email"] or "").strip()
+        if dest and not messagebox.askyesno("Aprovar e Enviar",f"Enviar currículo e carta por e-mail para:\n\n{dest}\n\nEsse endereço foi extraído do texto da vaga — confira que é mesmo da empresa. Enviar?"):
+            return
         cover_text=""
         try:
             if row["cover_letter_path"] and Path(row["cover_letter_path"]).exists():
@@ -151,7 +157,7 @@ class HistoricoTabMixin:
                 from sender import apply_to_job
                 from db import update_job_status, log_send_attempt
                 status=apply_to_job(row_dict, row_dict.get("resume_pdf_path") or "", cover_text)
-                log_send_attempt(job_id)
+                if status=='applied': log_send_attempt(job_id)   # só o envio que saiu conta no limite diário
                 update_job_status(job_id, status)
                 def done_ok():
                     self.btn_approve_send.configure(state="normal", text="✔ Aprovar e Enviar (selecionada)")
@@ -163,6 +169,24 @@ class HistoricoTabMixin:
                     self.btn_approve_send.configure(state="normal", text="✔ Aprovar e Enviar (selecionada)")
                     messagebox.showerror("Aprovar e Enviar",str(e))
                 self.after(0, done_err)
+        threading.Thread(target=worker, daemon=True).start()
+    def open_apply_selected(self):
+        sel=self.tree.selection()
+        if not sel: messagebox.showinfo("Abrir e preencher","Selecione uma vaga na lista."); return
+        try:
+            from db import get_job
+            row=get_job(int(sel[0]))
+        except Exception as e: messagebox.showerror("Abrir e preencher",str(e)); return
+        if not row: messagebox.showwarning("Abrir e preencher","Vaga não encontrada."); return
+        job=dict(row)
+        def worker():
+            try:
+                from sender import open_for_manual_apply
+                ok=open_for_manual_apply(job, job.get('resume_pdf_path') or '', '')
+            except Exception as e:
+                ok=False; print(f'[Histórico] {e}')
+            if not ok:
+                self.after(0, lambda: (webbrowser.open(job['url']) if str(job.get('url') or '').lower().startswith(('http://','https://')) else None))   # sem automação: abre no navegador padrão
         threading.Thread(target=worker, daemon=True).start()
     def generate_docs_selected(self):
         sel=self.tree.selection()

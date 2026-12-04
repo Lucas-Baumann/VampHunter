@@ -168,6 +168,8 @@ def rank_models(chat_url: str, api_key: str, models: list = None, top: int = 5, 
 
     start = time.time()
     over = lambda: time.time() - start > MAX_TOTAL_SECONDS
+    # o ping tem no máximo 40% do orçamento: com 100+ modelos ele gastava os 600s inteiros e o benchmark não rodava
+    ping_over = lambda: time.time() - start > MAX_TOTAL_SECONDS * 0.4
 
     if models is None:
         say("Listando os modelos do provedor…")
@@ -180,8 +182,8 @@ def rank_models(chat_url: str, api_key: str, models: list = None, top: int = 5, 
     for i, m in enumerate(models, 1):
         if stop():
             return []
-        if over():
-            say("Tempo limite do teste atingido — usando o que já foi testado.")
+        if ping_over():
+            say("Tempo do teste de acesso esgotado — avaliando os que já responderam.")
             break
         say(f"Testando acesso {i}/{len(models)}: {m}")
         with _CustomOverride(chat_url, api_key, m):

@@ -63,6 +63,14 @@ def _heuristic_score(base_cv: dict, job_description: str) -> Tuple[int, str]:
     score = min(90, 40 + (kw_count * 10))
     return score, f"[heurístico] {kw_count} palavra(s)-chave do currículo no texto da vaga (IA indisponível)."
 
+def _to_score(v) -> int:
+    """Aceita 85, '85', '85%', '85/100' — antes um '85%' válido derrubava a vaga pro score heurístico."""
+    m = re.search(r"\d+(?:[.,]\d+)?", str(v))
+    if not m:
+        raise ValueError(f"match_score inválido: {v!r}")
+    return max(0, min(100, int(float(m.group().replace(",", ".")))))
+
+
 def evaluate_match_score(job_title: str, company: str, job_description: str, base_cv: dict) -> Tuple[int, str, str]:
     """Retorna (score, motivo, origem) — origem 'llm' ou 'heuristic'. Score heurístico nunca
     deve disparar envio automático (ver main.py)."""
@@ -127,7 +135,7 @@ localizacao_regime = local/remoto/presencial; idioma = exigencia de idiomas).
 
     if parsed is not None:
         try:
-            score = max(0, min(100, int(float(parsed.get("match_score")))))
+            score = _to_score(parsed.get("match_score"))
             reason = str(parsed.get("match_reason") or "Análise realizada.")
             dims = parsed.get("dimensions")
             if isinstance(dims, dict):
@@ -216,7 +224,8 @@ Responda EXATAMENTE neste formato JSON, nesta ordem (sem markdown de bloco de co
   "cover_letter": "..."
 }}
 """
-    default_letter = f"Prezada equipe da {company},\n\nTenho grande interesse na vaga de {job_title}. Anexo meu curriculo para apreciação.\n\nAtenciosamente,\n{base_cv.get('personal_info', {}).get('name')}"
+    # título/empresa vêm de texto raspado: passam pelo mesmo tratamento do prompt antes de ir pra uma carta enviada
+    default_letter = f"Prezada equipe da {sanitize_untrusted(company, 100)},\n\nTenho grande interesse na vaga de {sanitize_untrusted(job_title, 150)}. Anexo meu curriculo para apreciação.\n\nAtenciosamente,\n{base_cv.get('personal_info', {}).get('name') or ''}"
     cover_letter = default_letter
     parsed = None
     docs_ok = False
@@ -240,6 +249,9 @@ Responda EXATAMENTE neste formato JSON, nesta ordem (sem markdown de bloco de co
             optimized_skills = [str(x) for x in raw_skills] if isinstance(raw_skills, list) else []
             lacunas = [str(x) for x in parsed.get("lacunas")] if isinstance(parsed.get("lacunas"), list) else []
             letter = scrub_generated_text(str(parsed.get("cover_letter") or ""), allowed=allowed)
+            # link/e-mail que a IA inventou vira "[removido]": isso não pode ir escrito pro recrutador
+            letter = re.sub(r"\s*\[removido\]", "", letter).strip()
+            optimized_summary = re.sub(r"\s*\[removido\]", "", optimized_summary).strip()
             optimized_summary, optimized_skills, letter, fc_issues = check_generated(
                 base_cv, job_description, optimized_summary, optimized_skills, letter, extra_claim_terms=lacunas)
             optimized_cv["summary"] = optimized_summary or base_cv.get("summary", "")
@@ -252,6 +264,8 @@ Responda EXATAMENTE neste formato JSON, nesta ordem (sem markdown de bloco de co
             for issue in fc_issues:
                 print(f"[ATS Fact-check] {issue}")
             try:
+                if not docs_ok:
+                    raise RuntimeError("carta vazia após o fact-check: não vai pro cache (senão a carta genérica ficaria pra sempre)")
                 save_ats_cache(cache_key, 0, "", optimized_cv["summary"], json.dumps(optimized_cv["skills"], ensure_ascii=False), cover_letter)
             except Exception as e:
                 print(f"[ATS AI] Falha ao salvar cache: {e}")

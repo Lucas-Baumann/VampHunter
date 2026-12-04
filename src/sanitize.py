@@ -77,13 +77,30 @@ def _slug(s: str) -> str:
     return re.sub(r"[^a-z0-9]", "", s)
 
 
+_SECOND_LEVEL = {"com", "org", "net", "gov", "edu", "ind", "eti"}
+
+
+def _registrable_label(dom: str) -> str:
+    """'rh.acme.com.br' -> 'acme'; 'acme.evil.com' -> 'evil' (o rótulo que a empresa REGISTROU)."""
+    parts = [p for p in dom.lower().split(".") if p]
+    if len(parts) < 2:
+        return ""
+    if len(parts) >= 3 and parts[-2] in _SECOND_LEVEL and len(parts[-1]) == 2:
+        return parts[-3]
+    return parts[-2]
+
+
 def email_domain_matches_company(email: str, company: str) -> bool:
+    """Igualdade ESTRITA entre o domínio registrado do e-mail e o nome da empresa (ou a 1ª palavra dele,
+    com 4+ letras). Antes bastava um conter o outro: 'rh@acme.evil.com' e 'google-careers.evil.com'
+    passavam e liberavam o auto-envio do currículo pra um endereço do atacante."""
     dom = (email.rsplit("@", 1)[-1] if "@" in email else "").lower()
-    if not dom:
-        return False
-    base = _slug(dom.split(".")[0])
+    label = _slug(_registrable_label(dom))
     comp = _slug(company)
-    return bool(base and comp and (base in comp or comp in base))
+    if not label or not comp or len(label) < 3:
+        return False
+    first = _slug((company or "").split()[0]) if (company or "").split() else ""
+    return label == comp or (len(first) >= 4 and label == first)
 
 
 def assess_job_risk(job: dict) -> list:
@@ -98,6 +115,8 @@ def assess_job_risk(job: dict) -> list:
         if pat.search(raw) and tag not in flags:
             flags.append(tag)
     email = (job.get("contact_email") or "").strip().lower()
+    if email and (job.get("platform") or "").lower() == "linkedin_post":
+        flags.append("email_de_post_de_recrutador")   # o autor e a empresa vêm do texto livre do post
     if email:
         dom = email.rsplit("@", 1)[-1]
         if dom in _FREE_MAIL:

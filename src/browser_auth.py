@@ -113,6 +113,25 @@ def _is_login_url(service: str, url: str) -> bool:
     return "login" in u
 
 
+def _login_succeeded(service: str, url: str, ctx) -> bool:
+    """Antes bastava a URL sair da tela de login: 'Entrar com Google' (accounts.google.com), cadastro ou 2FA
+    contavam como sucesso e salvavam uma sessão vazia."""
+    from urllib.parse import urlparse
+    u = (url or "").lower()
+    host = (urlparse(u).hostname or "")
+    if _is_login_url(service, u):
+        return False
+    if service == "linkedin":
+        try:
+            has_cookie = any(c.get("name") == "li_at" for c in ctx.cookies())
+        except Exception:
+            has_cookie = False
+        return host.endswith("linkedin.com") and has_cookie
+    if service == "gupy":
+        return host.endswith("gupy.io") and not host.startswith("login.") and not any(x in u for x in ("sign_in", "signup", "sign-up", "cadastro", "register"))
+    return True
+
+
 def session_expired(service: str, current_url: str) -> bool:
     """Chame depois de navegar com um contexto que carregou storage_state salvo: se a URL
     caiu de volta na tela de login, a sessão salva não é mais válida."""
@@ -147,7 +166,7 @@ def login_via_browser(service: str, timeout_seconds: int = 300) -> bool:
                 try:
                     if page.is_closed():
                         break
-                    if not _is_login_url(service, page.url):
+                    if _login_succeeded(service, page.url, ctx):
                         success = True
                         break
                 except Exception:

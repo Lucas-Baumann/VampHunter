@@ -88,8 +88,26 @@ def init_db():
     """)
     cursor.execute("INSERT OR IGNORE INTO seen_jobs (job_hash) SELECT job_hash FROM jobs")
     cursor.execute("CREATE INDEX IF NOT EXISTS idx_jobs_status ON jobs(status)")
+    # A fórmula do job_hash mudou (saiu a URL): vagas salvas com o hash antigo reapareciam como 'novas' e podiam
+    # ser candidatadas de novo. Uma vez só, grava o hash ATUAL de cada vaga existente na lápide seen_jobs.
+    if cursor.execute("PRAGMA user_version").fetchone()[0] < 1:
+        rows = cursor.execute("SELECT title, company, url, location FROM jobs").fetchall()
+        cursor.executemany("INSERT OR IGNORE INTO seen_jobs (job_hash) VALUES (?)",
+                           [(generate_job_hash(r[0], r[1], r[2], r[3] or ""),) for r in rows])
+        cursor.execute("PRAGMA user_version = 1")
     conn.commit()
     conn.close()
+
+def recover_interrupted_sends() -> int:
+    """Vaga que ficou 'sending' (app fechou no meio do envio) vai pra revisão manual: não dá pra saber se o
+    e-mail saiu, então nunca reprocessa sozinha (reenvio) — a pessoa confere no Histórico."""
+    conn = get_db_connection()
+    try:
+        cur = conn.execute("UPDATE jobs SET status='ready_to_send' WHERE status='sending'")
+        conn.commit()
+        return cur.rowcount
+    finally:
+        conn.close()
 
 def log_send_attempt(job_id: int):
     """Chame logo após apply_to_job() ser executado de verdade (auto_send ou aprovação manual

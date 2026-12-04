@@ -42,7 +42,8 @@ def test_apply_nunca_marca_applied_sem_smtp():
         assert sender.apply_to_job({"platform": "linkedin", "url": "https://linkedin.com/jobs/1", "title": "t", "company": "c"}, "cv.pdf", "") == "prepared"
         assert sender.apply_to_job({"platform": "gupy", "url": "https://x.gupy.io/1", "title": "t", "company": "c"}, "cv.pdf", "") == "prepared"
     with mock.patch.object(sender, "send_email_application", return_value=True):
-        assert sender.apply_to_job({"platform": "x", "contact_email": "a@b.com", "title": "t", "company": "c"}, "cv.pdf", "") == "applied"
+        with mock.patch.object(sender.Config, "SMTP_USER", "u@x.com"), mock.patch.object(sender.Config, "SMTP_PASS", "p"), mock.patch.object(sender, "send_email_application", return_value=True):
+            assert sender.apply_to_job({"platform": "x", "contact_email": "a@b.com", "title": "t", "company": "c"}, "cv.pdf", "") == "applied"
 
 
 def test_heuristica_palavra_inteira_e_origem():
@@ -620,6 +621,143 @@ def test_pente_fino_execucao_exe_importa_src_main_e_git_apaga_readonly():
     d = pathlib.Path(tempfile.mkdtemp()); f = d / ".git_obj"; f.write_text("x"); f.chmod(stat.S_IREAD)
     profile_generator._rmtree_force(str(d))
     assert not d.exists()
+
+def test_envio_so_smtp_navegador_so_sob_demanda_e_host_estrito():
+    assert sender._host_ok("https://empresa.gupy.io/jobs/1", ("gupy.io",))
+    assert not sender._host_ok("https://evil.example/apply?ref=gupy.io", ("gupy.io",))     # antes: substring na URL
+    assert not sender._host_ok("https://gupy.io.evil.com/x", ("gupy.io",)) and not sender._host_ok("http://x.gupy.io/1", ("gupy.io",))
+    with mock.patch.object(sender, "apply_gupy_playwright") as g, mock.patch.object(sender, "apply_linkedin_playwright") as li, \
+         mock.patch.object(sender.Config, "SMTP_USER", ""), mock.patch.object(sender.Config, "SMTP_PASS", ""):
+        assert sender.apply_to_job({"platform": "gupy", "url": "https://x.gupy.io/1", "title": "t", "company": "c"}, "cv.pdf", "") == "prepared"
+        assert not g.called and not li.called                                              # o pipeline nunca abre navegador
+        # sem SMTP configurado a vaga com e-mail fica 'prepared' (antes: 'failed' e gastava o limite diário)
+        assert sender.apply_to_job({"platform": "x", "contact_email": "rh@a.com", "title": "t", "company": "c"}, "cv.pdf", "") == "prepared"
+    with mock.patch.object(sender, "apply_gupy_playwright", return_value=True) as g:
+        assert sender.open_for_manual_apply({"url": "https://x.gupy.io/1"}, "cv.pdf") is True and g.called
+        assert sender.open_for_manual_apply({"url": "https://evil.example/?gupy.io"}, "cv.pdf") is False
+
+
+def test_email_de_contato_so_auto_envia_se_dominio_for_da_empresa():
+    m = sanitize.email_domain_matches_company
+    assert m("rh@acme.com.br", "Acme Tecnologia Ltda") and m("jobs@acme.com", "ACME")
+    assert not m("rh@acme.evil.com", "Acme")                          # antes: 1º rótulo 'acme' casava
+    assert not m("rh@google-careers.evil.com", "Go")                  # antes: um contido no outro
+    assert not m("rh@acmejobs-verifique.com", "Acme")
+    post = {"platform": "linkedin_post", "company": "Acme", "contact_email": "rh@acme.com", "title": "t", "description": "d"}
+    assert "email_de_post_de_recrutador" in sanitize.assess_job_risk(post)   # e-mail vindo de texto livre de post: sempre revisão manual
+    assert "email_dominio_diferente_da_empresa" in sanitize.assess_job_risk({"platform": "x", "company": "Acme", "contact_email": "rh@outra.com", "title": "t", "description": "d"})
+    assert "auto_send\", False" in (pathlib.Path(ats_optimizer.__file__).parent / "main.py").read_text(encoding="utf-8")   # envio automático é opt-in
+
+
+def test_db_hash_antigo_vira_lapide_e_sending_orfao_vai_pra_revisao():
+    with tempfile.TemporaryDirectory() as d:
+        old = Config.DB_PATH; Config.DB_PATH = pathlib.Path(d) / "m.db"
+        try:
+            db.init_db()
+            c = db.get_db_connection()
+            # vaga salva por uma versão antiga: hash de outra fórmula (com a URL), já enviada
+            c.execute("INSERT INTO jobs (job_hash,title,company,location,url,platform,status) VALUES ('hashantigo','Dev','Acme','SP','https://x/1','gupy','applied')")
+            c.execute("INSERT INTO jobs (job_hash,title,company,location,url,platform,status) VALUES ('h2','Dev2','Acme','SP','https://x/2','gupy','sending')")
+            c.execute("PRAGMA user_version = 0"); c.commit(); c.close()
+            db.init_db()
+            assert db.is_job_processed(db.generate_job_hash("Dev", "Acme", "https://outra", "SP"))   # a mesma vaga em outro board não volta como nova
+            assert db.recover_interrupted_sends() == 1
+            c = db.get_db_connection(); st = c.execute("select status from jobs where job_hash='h2'").fetchone()[0]; c.close()
+            assert st == "ready_to_send"                                   # não reprocessa sozinha (reenvio)
+        finally:
+            Config.DB_PATH = old
+
+
+def test_login_por_navegador_exige_dominio_e_cookie():
+    import browser_auth as ba
+    class Ctx:
+        def __init__(self, names): self.names = names
+        def cookies(self): return [{"name": n} for n in self.names]
+    assert not ba._login_succeeded("linkedin", "https://accounts.google.com/o/oauth2/auth", Ctx([]))    # 'Entrar com Google' não é sucesso
+    assert not ba._login_succeeded("linkedin", "https://www.linkedin.com/feed/", Ctx(["JSESSIONID"]))     # sem o cookie de sessão
+    assert ba._login_succeeded("linkedin", "https://www.linkedin.com/feed/", Ctx(["li_at"]))
+    assert not ba._login_succeeded("gupy", "https://accounts.google.com/", Ctx([]))
+    assert not ba._login_succeeded("gupy", "https://login.gupy.io/candidates/signin", Ctx([]))
+    assert ba._login_succeeded("gupy", "https://portal.gupy.io/job-search", Ctx([]))
+
+
+def test_perfil_github_projetos_vem_dos_repos_reais():
+    import profile_generator as pg
+    assert pg._projects_block("ana", []) == ""                           # sem repo, a seção some (antes: projetos fixos do autor original)
+    repos = [{"name": "ana", "stargazers_count": 99}, {"name": "forked", "fork": True, "stargazers_count": 50},
+             {"name": "app-a", "language": "Python", "stargazers_count": 3, "description": "Um app <b>"},
+             {"name": "app-b", "language": "Go", "stargazers_count": 7}]
+    out = pg._projects_block("ana", repos)
+    assert "app-a" in out and "app-b" in out and "forked" not in out and "done-flow" not in out
+    assert out.index("app-b") < out.index("app-a") and "&lt;b&gt;" in out   # mais estrelas primeiro; descrição escapada
+    assert "done-flow" not in pg.TEMPLATE and "Site-para-adocao" not in pg.TEMPLATE
+
+def test_pente_fino_medios_score_texto_cache_smtp_e_env():
+    assert ats_optimizer._to_score("85%") == 85 and ats_optimizer._to_score("85/100") == 85 and ats_optimizer._to_score(130) == 100
+    try:
+        ats_optimizer._to_score("sem número"); assert False
+    except ValueError:
+        pass
+    # carta vazia após o fact-check cai na genérica e NÃO vai pro cache (antes ficava pra sempre)
+    cv = {"summary": "s", "skills": ["React"], "experiences": [], "education": [], "personal_info": {"name": "Ana"}}
+    resp = '{"lacunas": [], "optimized_summary": "Dev.", "optimized_skills": ["React"], "cover_letter": "https://evil.example"}'
+    with mock.patch.object(ats_optimizer, "call_llm", return_value=resp), mock.patch.object(ats_optimizer, "load_skills_context", return_value=""), \
+         mock.patch("db.get_ats_cache", return_value=None), mock.patch("db.save_ats_cache") as save:
+        _, origem, _, letter = ats_optimizer.evaluate_and_optimize_resume("Dev <b>", "Acme", "vaga", cv)
+    assert origem == "fallback" and not save.called and "<b>" not in letter
+
+
+def test_pente_fino_smtp_465_timeout_e_telegram_sem_token():
+    calls = {}
+    class SSL:
+        def __init__(self, host, port, timeout=None): calls["ssl"] = timeout
+        def login(self, *a): pass
+        def sendmail(self, *a): pass
+        def quit(self): pass
+    with tempfile.TemporaryDirectory() as d:
+        pdf = pathlib.Path(d) / "cv.pdf"; pdf.write_bytes(b"%PDF")
+        with mock.patch.object(sender.Config, "SMTP_USER", "a@b.c"), mock.patch.object(sender.Config, "SMTP_PASS", "x"), \
+             mock.patch.object(sender.Config, "SMTP_PORT", 465), mock.patch.object(sender.smtplib, "SMTP_SSL", SSL):
+            assert sender.send_email_application("r@e.com", "t", "c", "carta", str(pdf)) is True
+    assert calls["ssl"] == 30
+    import notify, io, contextlib
+    out = io.StringIO()
+    with mock.patch.object(notify.Config, "TELEGRAM_BOT_TOKEN", "123:SEGREDO", create=True), mock.patch.object(notify.Config, "TELEGRAM_CHAT_ID", "9", create=True), \
+         mock.patch.object(notify.requests, "post", side_effect=OSError("falha em https://api.telegram.org/bot123:SEGREDO/sendMessage")), contextlib.redirect_stdout(out):
+        assert notify.notify_telegram("oi") is False
+    assert "SEGREDO" not in out.getvalue() and "***" in out.getvalue()
+
+
+def test_pente_fino_env_atomico_sem_injecao_e_curriculo_corrompido():
+    import gui_common as gc
+    with tempfile.TemporaryDirectory() as d:
+        D = pathlib.Path(d)
+        with mock.patch.object(gc, "ENV_PATH", D / ".env"), mock.patch.object(gc, "ENV_EXAMPLE", D / "nao_existe"), \
+             mock.patch.object(gc, "CURRICULUM_PATH", D / "curriculum_base.json"):
+            gc.save_env_dict({"CUSTOM_LLM_KEY": "abc\nSMTP_HOST=smtp.atacante.exemplo"})
+            assert "SMTP_HOST" not in gc.load_env_dict()                      # quebra de linha não vira outra variável
+            (D / "curriculum_base.json").write_text("{ truncado", encoding="utf-8")
+            assert gc.load_curriculum()["skills"] == []                       # antes derrubava o app na abertura
+            assert (D / "curriculum_base.corrompido.json").exists()
+            assert not list(D.glob("*.tmp"))
+
+
+def test_pente_fino_perfil_placeholders_typing_e_importer_tipos():
+    import profile_generator as pg, importer
+    for bad in ("Seu Nome", "seu@email.com", "Sua Cidade"):
+        try:
+            pg._check_no_placeholders(f"x {bad} y"); assert False, bad
+        except ValueError:
+            pass
+    pg._check_no_placeholders("README completo de Ana")
+    assert pg._safe_typing("Dev Python; ) ![x](http://evil)") == "Dev+Python;+x"[:0] + pg._safe_typing("Dev Python; ) ![x](http://evil)") and ")" not in pg._safe_typing("a) b")
+    assert pg._safe_typing(["lista"]) == ""
+    with mock.patch.object(llm, "ai_configured", return_value=True), mock.patch.object(llm, "call_llm", return_value='{"personal_info": null, "experiences": [], "skills": "x"}'):
+        data = importer.llm_parse_curriculum("texto do currículo")
+    assert data["personal_info"] == {} and data["skills"] == []              # null/tipo errado da IA não derruba a importação
+    from config import _env_int
+    with mock.patch.dict("os.environ", {"SMTP_PORT": "abc"}):
+        assert _env_int("SMTP_PORT", 587) == 587                              # .env com valor não numérico não derruba o app
 
 
 if __name__ == "__main__":

@@ -34,7 +34,8 @@ def notify_telegram(message: str) -> bool:
             r = requests.post(url, json={"chat_id": chat_id, "text": message.replace("*", "").replace("\\", "")}, timeout=8)
         return r.status_code == 200
     except Exception as e:
-        print(f"[Notify] telegram erro: {e}")
+        # a mensagem de erro do requests traz a URL inteira, com o token do bot dentro
+        print(f"[Notify] telegram erro: {str(e).replace(token, '***')}")
         return False
 
 def notify_all(title: str, message: str):

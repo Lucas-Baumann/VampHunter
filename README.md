@@ -2,7 +2,9 @@
 
 [![Build & Release](https://github.com/Lucas-Baumann/VampHunter/actions/workflows/build.yml/badge.svg)](https://github.com/Lucas-Baumann/VampHunter/actions/workflows/build.yml)
 
-O **VampHunter** é uma solução completa em Python (GUI + CLI) criada para automatizar a busca de vagas (Gupy, LinkedIn, Remotive, InfoJobs, Catho, Vagas.com, WeWorkRemotely, Programathor e GeekHunter), otimizar seu currículo para passar pelos filtros automáticos (ATS) utilizando IA gratuita, realizar o envio de candidaturas e acompanhar o resultado de cada uma.
+O **VampHunter** é uma solução completa em Python (GUI + CLI) criada para automatizar a busca de vagas (Gupy, LinkedIn, Remotive, InfoJobs, Catho, Vagas.com, WeWorkRemotely, Programathor e GeekHunter), pontuar cada vaga contra o seu currículo com IA (inclusive gratuita), gerar currículo e carta sob medida, **preparar** a candidatura e acompanhar o resultado de cada uma.
+
+> **Importante — o que o app faz e o que NÃO faz sozinho:** o único envio real é por **e-mail (SMTP)**, e ele vem **desligado por padrão** ("Envio automático"). No Gupy/LinkedIn o app **nunca finaliza a candidatura**: ele abre a vaga (e anexa o PDF na Gupy) para **você** revisar e enviar. Detalhes em [Como funciona o envio](#-como-funciona-o-envio).
 
 ![Dashboard do VampHunter](docs/screenshots/05_dashboard.png)
 
@@ -22,13 +24,15 @@ Depois de baixar, veja a seção **"🛠️ Configuração"** mais abaixo — o 
 ## 📌 Funcionalidades Principais
 
 1. **Coleta de Vagas (Gratuito):** busca automática em **Gupy**, **LinkedIn**, **Remotive**, **InfoJobs**, **Catho**, **Vagas.com**, **WeWorkRemotely**, **Programathor** e **GeekHunter**, sem dependência de APIs pagas.
-2. **Otimização ATS por IA (Custo Zero):** avalia a aderência da vaga com seu perfil (% de match), reorganiza e reescreve seu currículo para destacar as palavras-chave da vaga (sem alterar a veracidade). Suporta **Gemini**, **OpenRouter** (com modelos `:free`), **Ollama** (100% local), além de OpenAI/Claude/Groq/endpoint próprio.
-3. **Geração Automática de Documentos:** PDF de currículo ATS-friendly e carta de apresentação personalizada por vaga, salvos em `output/`.
-4. **Envio / Candidatura:** por **e-mail (SMTP)** quando há contato do recrutador, ou automação via **Playwright** no LinkedIn/Gupy.
+2. **Score e otimização por IA:** pontua a aderência da vaga (0–100, de forma rigorosa: a maioria das vagas reais fica abaixo de 60) e reescreve resumo, ordem das skills e carta para a vaga, **sem inventar**: um verificador remove do texto o que não está no seu currículo (skills, números, experiências que a IA tenta afirmar). Suporta **Gemini**, **OpenRouter** (modelos `:free`), **Ollama** (100% local), OpenAI/Claude/Groq e qualquer endpoint compatível com a API da OpenAI (ex.: **NVIDIA NIM**, com ranking automático dos melhores modelos). Sem IA, cai num score por palavras-chave que **nunca** envia nada sozinho.
+3. **Geração de Documentos:** PDF de currículo ATS-friendly e carta de apresentação por vaga (no idioma da vaga), salvos em `output/`. Só são gerados acima de 50% de match (o botão **Gerar PDF/Carta** do Histórico gera para qualquer vaga).
+4. **Candidatura:** envio por **e-mail (SMTP)** quando a vaga traz um contato — somente com aprovação sua, ou automático se você ligar essa opção e a vaga passar nas checagens (veja abaixo). Para Gupy/LinkedIn, o botão **Abrir e preencher** (Histórico) abre a vaga com a sua sessão salva e **você** finaliza.
 5. **Dashboard & Histórico:** métricas agregadas de todas as candidaturas e acompanhamento vaga a vaga, incluindo marcação manual do resultado real (entrevista, rejeitada, contratado...).
 6. **Perfil GitHub automatizado:** gera e publica um README de perfil e de repositórios usando IA para analisar linguagens/estrelas/tópicos reais do seu GitHub.
 7. **Relatório Final:** um arquivo HTML por execução, com lista de vagas, % de match, descrição e links para os PDFs gerados.
-8. **Cache de IA:** vagas já avaliadas não são reprocessadas, economizando chamadas de IA em execuções repetidas.
+8. **Segurança do texto das vagas:** o texto raspado é tratado como não confiável (remove caracteres invisíveis, HTML e tentativas de prompt injection) e vagas com sinais de golpe ou e-mail suspeito vão para revisão manual, nunca para envio automático.
+9. **Follow-up:** gera o rascunho de e-mail para candidaturas enviadas sem resposta (nada é enviado sozinho).
+10. **Cache de IA:** currículo e carta já gerados para a mesma vaga/currículo/modelo/versão do prompt não são refeitos; vagas já vistas não voltam (nem as que você excluiu).
 
 ---
 
@@ -52,7 +56,7 @@ Provedor de IA + chave, SMTP, token do GitHub, credenciais LinkedIn/Gupy.
 ![Aba IA & Conexões](docs/screenshots/03_ia.png)
 
 ### 4. Execução
-Roda o pipeline completo (coleta → filtro → ATS → envio → relatório) com log em tempo real colorizado (verde/vermelho/azul); permite preview do PDF antes de rodar de verdade.
+Roda o pipeline completo (coleta → filtro → score por IA → documentos → preparar/enviar → relatório) com log em tempo real. Antes de começar testa a conexão com a IA e avisa se ela não responde (sem IA tudo cai no score por palavras-chave). Há o modo **Dry-run** (gera tudo, não envia nada) e o botão **Parar** (termina a vaga em andamento).
 
 ![Aba Execução](docs/screenshots/04_execucao.png)
 
@@ -62,7 +66,7 @@ Métricas agregadas: total de vagas processadas, match médio, distribuição po
 ![Aba Dashboard](docs/screenshots/05_dashboard.png)
 
 ### 6. Histórico
-Lista de vagas já processadas — duplo clique pra detalhes, "Aprovar e Enviar" para candidaturas pendentes, marcação de outcome e exclusão em lote (seleção múltipla com ctrl/shift+clique).
+Lista de vagas já processadas, com a coluna **Risco**. Duplo clique abre a vaga. Botões: **Aprovar e Enviar** (vagas em revisão, por e-mail), **Abrir e preencher** (Gupy/LinkedIn), **Gerar PDF/Carta**, **Marcar como enviada**, **Follow-up**, marcação de outcome e exclusão em lote (ctrl/shift+clique).
 
 ![Aba Histórico](docs/screenshots/06_historico.png)
 
@@ -70,6 +74,24 @@ Lista de vagas já processadas — duplo clique pra detalhes, "Aprovar e Enviar"
 Gera e publica README de perfil e de repositórios do seu GitHub, usando IA para analisar linguagens/estrelas/tópicos reais de cada repositório.
 
 ![Aba Perfil GitHub](docs/screenshots/07_perfil_github.png)
+
+---
+
+## 📨 Como funciona o envio
+
+Cada vaga termina em um destes status:
+
+| Status | Significado |
+|---|---|
+| `skipped` | Score abaixo do **Match mínimo** (ou acima dele mas sem documentos gerados). Nada é feito. |
+| `prepared` | Currículo e carta prontos; **você** finaliza (Gupy, LinkedIn, posts de recrutador, ou vaga com e-mail sem SMTP configurado). Também é o resultado do **Dry-run**. |
+| `ready_to_send` | Fila de revisão: aguardando o seu **Aprovar e Enviar** no Histórico. |
+| `applied` | E-mail realmente enviado por SMTP (ou vaga que você marcou como enviada). |
+| `failed` | SMTP configurado mas o envio falhou; é reprocessada em uma próxima execução. |
+
+**Quando o envio por e-mail é automático:** só com **Envio automático** ligado (vem desligado) **e** todas estas condições: score vindo da IA (não do heurístico), currículo/carta gerados pela IA (não o texto padrão de reserva), nenhum sinal de risco, o domínio do e-mail ser o da própria empresa, a vaga não ser um post de recrutador e o **Limite diário** de envios não ter sido atingido. Se qualquer uma falhar, a vaga vai para `ready_to_send` e nada sai sem você aprovar.
+
+**Gupy e LinkedIn:** o app nunca clica em "enviar". O botão **Abrir e preencher** abre um Chromium visível já logado (sessão salva), vai na vaga, e na Gupy clica em "Candidatar-se" e anexa o PDF; a janela fica aberta até você fechar. Só abre URLs reais de `gupy.io` e `linkedin.com`. Depois de enviar, use **Marcar como enviada**.
 
 ---
 
@@ -104,7 +126,7 @@ A CLI lê as mesmas configurações salvas pela GUI (`.env`, `curriculum_base.js
 
 ### 1. Requisitos (rodando do código-fonte)
 * Python 3.12 (a versão usada no CI e no executável; 3.10+ costuma funcionar, mas não é testada)
-* Playwright (necessário para login real no LinkedIn — Posts de Recrutadores e Easy Apply). Instale com `pip install playwright && playwright install chromium`. No `.exe` empacotado (releases), o Chromium já vem embutido, sem precisar instalar nada — clique em "Fazer login" na aba 3 (abre um navegador real; o app nunca vê nem guarda sua senha, só a sessão).
+* Playwright (necessário para o login por navegador no LinkedIn/Gupy, para os Posts de Recrutadores e para o botão "Abrir e preencher"). Instale com `pip install playwright && playwright install chromium`. No `.exe` empacotado (releases), o Chromium já vem embutido, sem precisar instalar nada — clique em "Fazer login" na aba 3 (abre um navegador real; o app nunca vê nem guarda sua senha, só a sessão).
 
 ### 2. Instalar dependências
 ```bash
@@ -152,7 +174,7 @@ cp curriculum_base.example.json curriculum_base.json
 | Palavras-chave | *Desenvolvedor Python, Python Developer* | Termos usados na busca das vagas |
 | Modo de trabalho | remoto | remoto / presencial / híbrido / indiferente |
 | Tipo de contrato | indiferente | CLT / PJ / indiferente |
-| Match mínimo | 60% | Só processa/envia vagas com aderência ATS igual ou acima deste valor. A IA pontua de forma rigorosa (a maioria das vagas fica abaixo de 60), então 60% já é um corte seletivo; 80% quase nunca é atingido |
+| Match mínimo | 60% | Só prepara/envia vagas com aderência igual ou acima deste valor. A IA pontua de forma rigorosa (a maioria das vagas fica abaixo de 60), então 60% já é um corte seletivo; 80% quase nunca é atingido. Abaixo de 50% o app não gera currículo/carta |
 | Limite por fonte | 8 | Máximo de vagas coletadas por plataforma a cada execução |
 | Salário mínimo | 0 (sem filtro) | Ignora vagas abaixo do valor informado |
 | Nível | indiferente | Júnior / Pleno / Sênior / indiferente |
@@ -161,8 +183,8 @@ cp curriculum_base.example.json curriculum_base.json
 | Idade máxima da vaga | 0 (sem limite) | Ignora vagas publicadas há mais dias que isso |
 | Somente PCD | desativado | Filtra só vagas afirmativas para PCD |
 | Filtro de inglês | indiferente | Exige ou evita vagas que pedem inglês avançado |
-| Limite diário | 20 | Máximo de candidaturas/dia — evita bloqueio nas plataformas |
-| Envio automático | ativado | Se desativado, vagas ficam "prontas para enviar" até aprovação manual na aba Histórico |
+| Limite diário | 20 | Máximo de **e-mails enviados** por dia (não conta vaga só preparada) |
+| Envio automático | **desativado** | Ligue para permitir o envio por e-mail sem aprovação, nas condições da seção "Como funciona o envio". Desligado, tudo que passa no score vai para a fila de revisão |
 | Posts do LinkedIn | ativado | Também coleta posts de recrutadores como fonte extra de vagas |
 
 
@@ -202,10 +224,12 @@ O binário sai em `dist/`. **Importante:** `curriculum_base.json` nunca entra no
 ## ✅ Rodando os testes
 
 ```bash
-python tests/validar_projeto.py
+python tests/validar_projeto.py        # ponta a ponta, banco/pasta isolados (tests/_scratch/)
+python tests/test_regressions.py       # regressões sem rede nem IA (inclui janelas da GUI; pulam sem display)
+python tests/test_sources_health.py    # bate nas 9 fontes de vagas de verdade (precisa de internet)
 ```
 
-Valida config, banco de dados, filtros, coleta, ATS, importador de currículo, GUI e geração de relatório de ponta a ponta, usando um banco/pasta de saída isolados (`tests/_scratch/`) — não toca no `jobs.db`/`output/` reais.
+`tests/auditoria.py` e `tests/benchmark_modelos.py` (precisam de chave de IA) avaliam a busca e comparam modelos em vagas reais. O CI (`.github/workflows/tests.yml`) roda os testes sem rede a cada push; o build do `.exe` só roda em tag `v*`.
 
 ---
 
@@ -219,13 +243,20 @@ job_auto_fit/
 │   ├── main.py                   # pipeline CLI (coleta → filtro → ATS → envio → relatório)
 │   ├── collector.py              # coleta de vagas (Gupy, LinkedIn, Remotive, InfoJobs, Catho, Vagas.com e outras)
 │   ├── filters.py                # filtros de busca avançados
-│   ├── ats_optimizer.py          # match ATS + PDF/carta + cache de IA
+│   ├── llm.py                    # chamada aos provedores de IA (retry, timeout, JSON robusto)
+│   ├── ats_optimizer.py          # score por IA + resumo/skills/carta + PDF + cache
+│   ├── modelrank.py              # descobre e ranqueia os melhores modelos do provedor custom (cache local)
+│   ├── factcheck.py, sanitize.py # barra invenção da IA no texto gerado; trata texto de vaga como não confiável
+│   ├── followup.py               # rascunho de follow-up
 │   ├── importer.py               # parser de currículo (PDF/DOCX/TXT — heurístico + IA)
 │   ├── profile_generator.py      # geração/publicação de READMEs do GitHub
 │   ├── notify.py                 # notificações (desktop; Telegram só se configurado no `.env`)
-│   ├── sender.py                 # envio de candidaturas (e-mail, Playwright)
-│   ├── db.py                     # SQLite (jobs.db) — histórico, cache, resultado
-│   └── config.py                 # .env + resolução de paths (dev vs. .exe empacotado)
+│   ├── sender.py                 # e-mail (SMTP) e "abrir e preencher" (Playwright, sob demanda)
+│   ├── browser_auth.py           # login por navegador no LinkedIn/Gupy (só a sessão é salva)
+│   ├── report.py                 # relatórios HTML/Markdown
+│   ├── db.py                     # SQLite (jobs.db): vagas, cache de IA, log de envios, vagas já vistas
+│   ├── config.py                 # .env + resolução de paths (dev vs. .exe empacotado)
+│   └── gui_tabs/                 # uma aba por arquivo (Perfil, Busca, IA, Execução, Dashboard, Histórico, Perfil GitHub)
 ├── tests/validar_projeto.py     # suíte de validação de ponta a ponta
 ├── tests/test_regressions.py    # regressões sem rede/IA
 ├── VampHunter.spec               # build oficial do executável (PyInstaller)
@@ -236,7 +267,10 @@ job_auto_fit/
 
 ## 🔒 Segurança e privacidade
 
-* `curriculum_base.json`, `.env`, `search_config.json` e `jobs.db` ficam fora do controle de versão (`.gitignore`) — seus dados pessoais nunca são commitados nem entram no executável compilado.
+* `curriculum_base.json`, `.env`, `search_config.json`, `jobs.db`, `ui_prefs.json`, `model_rankings.json` e os backups exportados (`jobautofit_backup_*.json`, que contêm todas as suas chaves) ficam fora do controle de versão (`.gitignore`) — seus dados pessoais nunca são commitados nem entram no executável compilado.
+* A IA recebe seu currículo **sem** telefone, e-mail, endereço e links. Nada vai para servidores além do provedor de IA e das plataformas de vaga que você configurar.
+* Texto de vaga é tratado como não confiável: caracteres invisíveis, HTML e instruções embutidas são neutralizados; sinais de golpe/injeção/e-mail suspeito bloqueiam o envio automático.
+* Ao importar um backup, só as chaves conhecidas entram no `.env` — confira a URL da IA e o servidor SMTP se o backup veio de outra pessoa.
 * Chaves de IA e tokens ficam só no seu `.env` local; os binários distribuídos não contêm nenhuma credencial embutida.
 * O importador de currículo prioriza IA quando configurada; sem chave, usa um modo heurístico (regex) mais limitado — a tela de import avisa explicitamente quando isso acontece e quando algum campo não foi identificado.
 
@@ -246,5 +280,8 @@ job_auto_fit/
 
 * O parser heurístico (sem IA) foi calibrado para currículos em PT-BR/EN com seções bem definidas; modelos muito fora do padrão podem exigir revisão manual dos campos importados.
 * A coleta no LinkedIn está sujeita a bloqueios (HTTP 429/999); já existe um backoff automático, mas buscas muito frequentes ainda podem ser limitadas pela própria plataforma.
-* A automação de Easy Apply/Gupy via Playwright depende da estrutura atual dessas páginas — mudanças no site podem exigir ajuste nos seletores.
+* O "Abrir e preencher" depende da estrutura atual da Gupy/LinkedIn (botão "Candidatar-se", campo de arquivo): mudanças no site podem exigir ajuste nos seletores. Ele nunca finaliza a candidatura.
+* O **Dry-run** grava as vagas no histórico (status `prepared`): numa execução real posterior elas já contam como vistas e não são reprocessadas — use **Aprovar e Enviar** / **Abrir e preencher** sobre elas.
+* O score depende do modelo de IA: modelos gratuitos variam em rigor e velocidade. Rode **Descobrir melhores modelos** (aba 3) para escolher entre os que a sua chave oferece. Sem IA o score é só uma estimativa por palavras-chave.
+* O desenvolvimento usa Python 3.14 e o CI/`.exe` usam 3.12 — o ideal é compilar o `.exe` com a mesma versão dos testes.
 * O Chromium bundlado no `.exe`/binário Linux abre com janela visível (`headless=False`) de propósito, pra você poder resolver captcha/2FA do LinkedIn manualmente quando aparecer. No Linux, o binário do Chromium é empacotado mas ainda depende de bibliotecas do sistema (libnss3, libatk1.0-0, libgbm1, etc.) que variam por distro — se o login via Playwright falhar só no Linux, rode `sudo playwright install-deps chromium` (com Python instalado) ou instale essas libs manualmente; a busca cai automaticamente para o modo "guest" (sem login, resultado mais limitado) nesse caso.

@@ -6,6 +6,7 @@ Profile Generator — cria README de perfil GitHub na estética perfeita (Lucas-
 """
 import json
 import os
+import re
 import shutil
 import subprocess
 import tempfile
@@ -94,20 +95,7 @@ TEMPLATE = """<div align="center">
 
 ---
 
-<h3 align="center">🚀 Projetos em destaque</h3>
-
-<div align="center">
-
-<a href="https://github.com/{username}/done-flow"><img src="https://img.shields.io/badge/done--flow-React%20Native-61DAFB?style=for-the-badge&logo=react" alt="done-flow" /></a>
-<a href="https://github.com/{username}/Site-para-adocao-de-animais"><img src="https://img.shields.io/badge/Site%20Ado%C3%A7%C3%A3o-React%20TS-3178C6?style=for-the-badge&logo=typescript" alt="Site Adoção" /></a>
-<a href="https://github.com/{username}/VampHunter"><img src="https://img.shields.io/badge/VampHunter-Python-3776AB?style=for-the-badge&logo=python" alt="VampHunter" /></a>
-
-</div>
-
-<p align="center">
-  <b>done-flow</b> — App de tarefas com categorias (React Native + Expo, TypeScript) • <b>Site Amigos Peludos</b> — Web completa para canil (React + TS, filtros, formulários) • <b>VampHunter</b> — Automação de currículos Gupy/LinkedIn com IA + relatórios<br/>
-  <sub>{projects_sub}</sub>
-</p>
+{projects_block}
 
 ---
 
@@ -224,13 +212,34 @@ def _skillicons_from_curriculum(curriculum: dict, username: str) -> str:
     # limita a 16
     return ",".join(sorted(ids)[:16])
 
+def _projects_block(username: str, repos: list, projects_sub: str = "") -> str:
+    """3 repositórios REAIS (não-fork, mais estrelas, depois mais recentes). Sem repo, a seção some — antes
+    qualquer pessoa publicava os projetos fixos do autor original (links 404)."""
+    from html import escape
+    own = [r for r in (repos or []) if isinstance(r, dict) and not r.get('fork') and r.get('name') and r['name'].lower() != username.lower()]
+    own.sort(key=lambda r: (r.get('stargazers_count', 0), r.get('pushed_at') or ''), reverse=True)
+    top = own[:3]
+    if not top:
+        return ""
+    badges, lines = [], []
+    for r in top:
+        name, lang = escape(r['name']), escape(r.get('language') or 'code')
+        badges.append(f'<a href="https://github.com/{username}/{name}"><img src="https://img.shields.io/badge/{name.replace("-", "--")}-{lang.replace(" ", "%20")}-00BC8C?style=for-the-badge" alt="{name}" /></a>')
+        desc = escape((r.get('description') or '').strip())
+        lines.append(f'<b>{name}</b>' + (f' — {desc}' if desc else ''))
+    sub = f'<br/>\n  <sub>{escape(projects_sub)}</sub>' if projects_sub else ''
+    return ('---\n\n<h3 align="center">🚀 Projetos em destaque</h3>\n\n<div align="center">\n\n' + '\n'.join(badges) +
+            '\n\n</div>\n\n<p align="center">\n  ' + ' • '.join(lines) + sub + '\n</p>\n')
+
+
 def generate_profile_readme(username: str, curriculum: dict, old_readme: str = "", use_llm: bool = True) -> Tuple[str, Dict]:
     """Gera README de perfil na estética perfeita. Retorna (markdown, info)."""
     user_data = fetch_github_user(username)
     repos = fetch_repos(username)
-    public_repos = user_data.get("public_repos", len(repos) if repos else 10)
+    # a API do GitHub pode falhar/limitar: nada de número inventado (antes: 10 repos e 4 estrelas) no README público
+    public_repos = user_data.get("public_repos", len(repos))
     followers = user_data.get("followers", 0)
-    total_stars = sum(r.get("stargazers_count",0) for r in repos) if repos else 4
+    total_stars = sum(r.get("stargazers_count",0) for r in repos)
 
     # skillicons
     skillicons = _skillicons_from_curriculum(curriculum, username)
@@ -268,7 +277,7 @@ Sem markdown, apenas JSON.
             resp = call_llm(prompt, temperature=0.5, max_tokens=700, timeout=90)
             if resp:
                 data = _parse_llm_json(resp)
-                typing_lines = data.get("typing_lines", typing_lines)
+                typing_lines = _safe_typing(data.get("typing_lines")) or typing_lines
                 bio_line = data.get("bio_line", bio_line)
                 experience_line = data.get("experience_line", experience_line)
                 projects_sub = data.get("projects_sub", projects_sub)
@@ -282,7 +291,9 @@ Sem markdown, apenas JSON.
         llm_error = "IA não configurada (aba IA & Conexões)"
 
     pinfo = curriculum.get("personal_info",{})
+    projects_block = _projects_block(username, repos)
     md = TEMPLATE.format(
+        projects_block=projects_block,
         name=pinfo.get("name", name),
         typing_lines=typing_lines,
         linkedin=pinfo.get("linkedin","https://linkedin.com/in/seu-perfil"),
@@ -463,6 +474,13 @@ def write_repo_output(username: str, repo: str, markdown: str) -> str:
     path.write_text(markdown, encoding="utf-8")
     return str(path)
 
+def _safe_typing(v) -> str:
+    """typing_lines vai dentro da URL de uma imagem Markdown: texto da IA com ')' ou espaço quebrava a imagem."""
+    if not isinstance(v, str):
+        return ""
+    return re.sub(r"[^\w ;+|•.,\-]", "", v).strip().replace(" ", "+")
+
+
 def _rmtree_force(path: str):
     """rmtree que apaga também os arquivos somente-leitura de .git (no Windows o ignore_errors deixava a pasta
     inteira em %TEMP%, com o token na URL do remoto)."""
@@ -486,7 +504,9 @@ def _git_push_file(username: str, repo: str, token: str, file_content: str, targ
         # usa token como user:oauth
         clone_url = f"https://{token}@github.com/{username}/{repo}.git"
         # clone shallow
-        subprocess.run(["git","clone","--depth","1",clone_url, tmpdir], check=True, capture_output=True, text=True, timeout=30)
+        # sem GIT_TERMINAL_PROMPT/stdin o git pode ficar esperando senha até o timeout
+        _env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
+        subprocess.run(["git","clone","--depth","1",clone_url, tmpdir], check=True, capture_output=True, text=True, timeout=30, env=_env, stdin=subprocess.DEVNULL)
         # identidade do commit: nome/e-mail do próprio usuário (currículo) em vez de um nome
         # genérico de "bot" — assim o commit aparece com a autoria real no histórico do GitHub
         git_name = author_name or username
@@ -512,7 +532,8 @@ def _git_push_file(username: str, repo: str, token: str, file_content: str, targ
             return "sem alterações — já está atualizado"
         subprocess.run(["git","-C",tmpdir,"commit","-m",commit_msg], check=True, capture_output=True, text=True)
         # push
-        subprocess.run(["git","-C",tmpdir,"push","origin","HEAD:main"], check=True, capture_output=True, text=True, timeout=30)
+        # HEAD = a branch padrão do repositório clonado (antes: main fixo; em repo com 'master' criava uma branch paralela)
+        subprocess.run(["git","-C",tmpdir,"push","origin","HEAD"], check=True, capture_output=True, text=True, timeout=30, env=_env, stdin=subprocess.DEVNULL)
         return "push ok"
     except subprocess.CalledProcessError as e:
         err = (e.stderr or e.stdout or str(e))[:600]
@@ -525,7 +546,17 @@ def _git_push_file(username: str, repo: str, token: str, file_content: str, targ
     finally:
         _rmtree_force(tmpdir)
 
+_PLACEHOLDERS = ("Seu Nome", "seu@email.com", "(00) 00000-0000", "linkedin.com/in/seu-perfil", "Sua Cidade")
+
+
+def _check_no_placeholders(markdown: str):
+    found = [p for p in _PLACEHOLDERS if p in markdown]
+    if found:
+        raise ValueError("O README tem campos que faltam no currículo (" + ", ".join(found) + "). Preencha nome, e-mail, telefone, cidade e LinkedIn na aba Currículo antes de publicar.")
+
+
 def push_profile_readme(username: str, token: str, markdown: str, workflow: str = None, author_name: str = None, author_email: str = None) -> str:
+    _check_no_placeholders(markdown)
     extra = {".github/workflows/snake.yml": SNAKE_WORKFLOW.format(username=username)} if workflow is None else {}
     # workflow já está em SNAKE_WORKFLOW, sempre inclui
     extra = {".github/workflows/snake.yml": SNAKE_WORKFLOW.format(username=username)}

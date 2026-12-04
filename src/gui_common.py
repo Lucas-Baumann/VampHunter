@@ -189,11 +189,24 @@ ENV_EXAMPLE = BASE_DIR / ".env.example"
 SEARCH_CONFIG_PATH = Config.SEARCH_CONFIG_PATH
 DB_PATH = Config.DB_PATH
 
+def _atomic_write(path, text):
+    """Grava em arquivo temporário e troca: fechar o app no meio do Salvar não deixa o JSON/.env pela metade."""
+    import os as _os
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_text(text, encoding="utf-8")
+    _os.replace(tmp, path)
+
+
 def load_curriculum():
     if CURRICULUM_PATH.exists():
-        return json.loads(CURRICULUM_PATH.read_text(encoding="utf-8"))
+        try:
+            return json.loads(CURRICULUM_PATH.read_text(encoding="utf-8"))
+        except ValueError:
+            # JSON truncado/inválido derrubava o app na abertura: guarda o arquivo ruim e começa em branco
+            try: CURRICULUM_PATH.replace(CURRICULUM_PATH.with_name("curriculum_base.corrompido.json"))
+            except Exception: pass
     return {"personal_info":{"name":"","email":"","phone":"","location":"","linkedin":"","github":""},"summary":"","skills":[],"experiences":[],"education":[],"languages":[]}
-def save_curriculum(d): CURRICULUM_PATH.write_text(json.dumps(d, ensure_ascii=False, indent=2),encoding="utf-8")
+def save_curriculum(d): _atomic_write(CURRICULUM_PATH, json.dumps(d, ensure_ascii=False, indent=2))
 def load_env_dict():
     d={}
     if ENV_PATH.exists():
@@ -202,6 +215,7 @@ def load_env_dict():
             k,v=line.split("=",1); d[k.strip()]=v.strip()
     return d
 def save_env_dict(d):
+    d={k:str(v).replace("\r"," ").replace("\n"," ") for k,v in d.items()}   # quebra de linha no valor injetaria outra variável no .env
     lines=[]
     if ENV_EXAMPLE.exists():
         for line in ENV_EXAMPLE.read_text(encoding="utf-8").splitlines():
@@ -214,13 +228,13 @@ def save_env_dict(d):
             if k not in existing: lines.append(f"{k}={v}")
     else:
         for k,v in d.items(): lines.append(f"{k}={v}")
-    ENV_PATH.write_text("\n".join(lines),encoding="utf-8")
+    _atomic_write(ENV_PATH, "\n".join(lines))
 def load_search_config():
     if SEARCH_CONFIG_PATH.exists():
         try: return json.loads(SEARCH_CONFIG_PATH.read_text(encoding="utf-8"))
         except: pass
-    return {"keywords":["Desenvolvedor Python","Python Developer"],"work_mode":"remoto","presencial_location":"","contract_type":"indiferente","min_score":60,"limit_per_source":8,"min_salary":0,"level":"indiferente","exclude_keywords":[],"mandatory_words":[],"blocked_companies":[],"max_age_days":0,"only_pcd":False,"english_filter":"indiferente","daily_limit":20,"enable_linkedin_posts":True,"linkedin_posts_limit":8,"auto_send":True}
-def save_search_config(c): SEARCH_CONFIG_PATH.write_text(json.dumps(c,ensure_ascii=False,indent=2),encoding="utf-8")
+    return {"keywords":["Desenvolvedor Python","Python Developer"],"work_mode":"remoto","presencial_location":"","contract_type":"indiferente","min_score":60,"limit_per_source":8,"min_salary":0,"level":"indiferente","exclude_keywords":[],"mandatory_words":[],"blocked_companies":[],"max_age_days":0,"only_pcd":False,"english_filter":"indiferente","daily_limit":20,"enable_linkedin_posts":True,"linkedin_posts_limit":8,"auto_send":False}
+def save_search_config(c): _atomic_write(SEARCH_CONFIG_PATH, json.dumps(c,ensure_ascii=False,indent=2))
 
 # Preferência de tema (seletor manual) - arquivo próprio em vez de emendar em
 # search_config.json/.env porque não é uma configuração de busca nem de credencial, é só uma

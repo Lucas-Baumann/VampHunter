@@ -323,7 +323,7 @@ class IATabMixin:
         if not messagebox.askyesno("Descobrir melhores modelos", aviso+"\n\nContinuar?", icon="warning"):
             return
         t=get_active_theme()
-        self._discover_cancel=False
+        self._discover_cancel=False; self._discovering=True
         self.btn_discover.configure(state="disabled"); self.btn_discover_stop.configure(state="normal")
         self.lbl_discover.configure(text="Começando…",text_color=t["text_dim"])
         def progress(msg):
@@ -341,11 +341,13 @@ class IATabMixin:
         threading.Thread(target=worker,daemon=True).start()
 
     def _discover_fail(self,msg):
+        self._discovering=False
         t=get_active_theme()
         self.btn_discover.configure(state="normal"); self.btn_discover_stop.configure(state="disabled")
         self.lbl_discover.configure(text=f"✗ {msg}",text_color=t["danger"])
 
     def _discover_done(self,res,cached_at=None):
+        self._discovering=False
         t=get_active_theme()
         self.btn_discover.configure(state="normal"); self.btn_discover_stop.configure(state="disabled")
         if self._discover_cancel:
